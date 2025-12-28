@@ -1,0 +1,16 @@
+from aiogram.fsm.state import StatesGroup, State
+
+class Onboarding(StatesGroup):
+    language = State()        # زبان برنامه‌نویسی
+    experience = State()      # سطح تجربه
+    goal = State()            # هدف از یادگیری/پروژه
+
+class ChallengeSubmission(StatesGroup):
+    awaiting_submission = State()
+
+class DebugSubmission(StatesGroup):
+    awaiting_error: State = State()
+
+
+class CodeReviewSubmission(StatesGroup):
+    awaiting_code: State = State()

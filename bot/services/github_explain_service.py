@@ -1,0 +1,261 @@
+import base64
+import json
+import logging
+import re
+from typing import Optional
+from urllib import request, error
+
+from asgiref.sync import sync_to_async
+
+from bot.services.gemini_client import call_gemini
+
+logger = logging.getLogger(__name__)
+
+
+def _http_get_json(url: str) -> Optional[dict]:
+    req = request.Request(url, headers={"User-Agent": "dev-mentor-bot/1.0", "Accept": "application/vnd.github.v3+json"})
+    try:
+        with request.urlopen(req, timeout=15) as resp:
+            raw = resp.read()
+            try:
+                return json.loads(raw.decode("utf-8", errors="ignore"))
+            except Exception:
+                return None
+    except error.HTTPError as e:
+        logger.debug("HTTPError fetching %s: %s", url, e)
+        return None
+    except Exception as e:
+        logger.exception("Error fetching %s: %s", url, e)
+        return None
+
+
+def _http_get_text(url: str, max_bytes: int = 50_000) -> Optional[str]:
+    req = request.Request(url, headers={"User-Agent": "dev-mentor-bot/1.0"})
+    try:
+        with request.urlopen(req, timeout=15) as resp:
+            data = resp.read(max_bytes + 1)
+            text = data.decode("utf-8", errors="ignore")
+            if len(text) > max_bytes:
+                return text[:max_bytes]
+            return text
+    except Exception as e:
+        logger.debug("Could not fetch text %s: %s", url, e)
+        return None
+
+
+def _parse_github_repo(url: str) -> Optional[tuple[str, str]]:
+    m = re.search(r"https?://github\.com/([^/\s]+)/([^/\s]+)", url)
+    if not m:
+        return None
+    owner = m.group(1)
+    repo = m.group(2).rstrip(".git")
+    return owner, repo
+
+
+def _fetch_repo_metadata(owner: str, repo: str) -> dict:
+    url = f"https://api.github.com/repos/{owner}/{repo}"
+    data = _http_get_json(url) or {}
+    return data
+
+
+def _fetch_readme(owner: str, repo: str, branch: Optional[str]) -> Optional[str]:
+    candidates = []
+    if branch:
+        candidates.append(branch)
+    candidates.extend(["main", "master", "develop", "dev"])
+    seen = set()
+    for b in candidates:
+        if not b or b in seen:
+            continue
+        seen.add(b)
+        raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{b}/README.md"
+        logger.debug("Trying README raw URL: %s", raw_url)
+        txt = _http_get_text(raw_url, max_bytes=30000)
+        if txt:
+            logger.info("Found README at branch %s", b)
+            return txt
+
+    url = f"https://api.github.com/repos/{owner}/{repo}/readme"
+    if branch:
+        url += f"?ref={branch}"
+    data = _http_get_json(url)
+    if not data:
+        logger.debug("GitHub API readme endpoint returned no data for %s/%s", owner, repo)
+        return None
+    content = data.get("content")
+    encoding = data.get("encoding")
+    if content and encoding == "base64":
+        try:
+            raw = base64.b64decode(content)
+            return raw.decode("utf-8", errors="ignore")[:30000]
+        except Exception:
+            return None
+    return None
+
+
+def _list_top_level(owner: str, repo: str, branch: Optional[str]) -> list[str]:
+    url = f"https://api.github.com/repos/{owner}/{repo}/contents?ref={branch or ''}"
+    data = _http_get_json(url)
+    out: list[str] = []
+    if isinstance(data, list):
+        for item in data:
+            t = item.get("type")
+            p = item.get("path")
+            if p:
+                out.append(f"{t}: {p}")
+        if out:
+            return out
+
+    html_url = f"https://github.com/{owner}/{repo}"
+    html = _http_get_text(html_url, max_bytes=200_000)
+    if not html:
+        return out
+    names = []
+    pattern = re.compile(r"/%s/%s/(?:tree|blob)/([^/\s]+)/([^\"]+)" % (re.escape(owner), re.escape(repo)))
+    for m in pattern.finditer(html):
+        br = m.group(1)
+        name = m.group(2).strip()
+        if name and name not in names:
+            names.append(name)
+            out.append(f"file: {name}")
+            if len(out) >= 200:
+                break
+    if not out:
+        for m in re.finditer(r">\s*([^<\n]{1,120})\s*<\/a>", html):
+            name = m.group(1).strip()
+            if name and '/' not in name and len(name) < 100 and name not in names:
+                names.append(name)
+                out.append(f"file: {name}")
+                if len(out) >= 200:
+                    break
+    return out
+
+
+def _pick_key_files(owner: str, repo: str, branch: Optional[str], entries: list[str]) -> list[tuple[str, str]]:
+    candidates = [
+        "README.md",
+        "README.rst",
+        "pyproject.toml",
+        "setup.py",
+        "requirements.txt",
+        "package.json",
+        "Pipfile",
+    ]
+    picks: list[tuple[str, str]] = []
+    names = [e.split(": ", 1)[1] for e in entries if ": " in e]
+    for c in candidates:
+        if c in names:
+            url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch or 'main'}/{c}"
+            txt = _http_get_text(url)
+            if txt:
+                picks.append((c, txt))
+    for prefix in ("bot", "src", "app"):
+        if any(n == prefix for n in names):
+            for fname in ("__init__.py", "bot.py", "views.py", "models.py"):
+                raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch or 'main'}/{prefix}/{fname}"
+                txt = _http_get_text(raw_url)
+                if txt:
+                    picks.append((f"{prefix}/{fname}", txt))
+    return picks[:6]
+
+
+async def explain_github_repo(url: str) -> str:
+    """Given a GitHub repo URL, fetch README and a few files and ask Gemini to explain the project."""
+    parsed = _parse_github_repo(url)
+    if not parsed:
+        return "لینک GitHub معتبر نیست. لطفاً لینک مخزن را مانند https://github.com/owner/repo ارسال کنید."
+    owner, repo = parsed
+
+    meta = _fetch_repo_metadata(owner, repo) or {}
+    description = meta.get("description") or ""
+    default_branch = meta.get("default_branch") or "main"
+
+    readme = _fetch_readme(owner, repo, default_branch) or "(README not available)"
+    top = _list_top_level(owner, repo, default_branch)
+    picks = _pick_key_files(owner, repo, default_branch, top)
+
+    prompt = (
+        f"You are an expert software engineer. Analyze the following GitHub repository and produce a clear, structured explanation in Persian (Farsi)."\
+        f" Include: project purpose, main components, primary languages, how to run locally, where to look to modify or add features, and a brief file-by-file summary for important files. Be concise but thorough.\n\n"
+        f"Repo: {owner}/{repo}\n"
+        f"Description: {description}\n\n"
+        f"Top-level files and directories:\n{chr(10).join(top[:200])}\n\n"
+        f"README (truncated to 30k chars):\n{readme}\n\n"
+    )
+
+    if picks:
+        prompt += "Additional key files (truncated):\n"
+        for name, txt in picks:
+            prompt += f"--- {name} ---\n{txt[:8000]}\n\n"
+
+    prompt += (
+        "Now produce a short, numbered report with headings in Persian. Start with a one-line summary, then sections:\n"
+        "1) What is this project? 2) Languages and frameworks 3) How to run locally (commands) 4) High-level architecture 5) Important files and where to look 6) Suggestions to improve or extend.\n"
+    )
+
+    result = await call_gemini(prompt)
+
+    if not result:
+        return _local_summarize(owner, repo, description, readme, top, picks)
+
+    low = result.lower()
+    if result.strip().startswith("⚠️") or "هیچ متد" in low or "sdk not available" in low or "forbidden" in low or "403" in low:
+        logger.warning("Gemini unavailable or returned diagnostic; using local fallback. Head: %s", (result or "")[:200])
+        return _local_summarize(owner, repo, description, readme, top, picks)
+
+    return result
+
+
+def _local_summarize(owner: str, repo: str, description: str, readme: str, top: list[str], picks: list[tuple[str, str]]) -> str:
+    """Produce a concise Persian summary without calling the AI service."""
+    lines = []
+    lines.append(f"خلاصه یک‌خطی: {description or 'بدون توضیح'}")
+    lines.append("\n1) این پروژه چیست؟")
+    first_para = ""
+    for part in readme.split('\n\n'):
+        p = part.strip()
+        if p:
+            first_para = p
+            break
+    if first_para:
+        lines.append(first_para[:800])
+    else:
+        lines.append("توضیحی در README پیدا نشد.")
+
+    lines.append("\n2) زبان‌ها و فریم‌ورک‌ها:")
+    hints = set()
+    for t in top:
+        if t.lower().endswith('.py') or '/bot' in t.lower() or 'py' in t.lower():
+            hints.add('Python')
+        if t.lower().endswith('package.json') or 'node_modules' in t.lower():
+            hints.add('JavaScript/Node')
+        if 'docker' in t.lower() or 'dockerfile' in t.lower():
+            hints.add('Docker')
+    lines.append(', '.join(sorted(hints)) or 'مشخص نیست، لطفاً README را بررسی کنید.')
+
+    lines.append("\n3) نحوه اجرا محلی (نکات کلی):")
+    run_hints = []
+    for kw in ('install', 'pip install', 'requirements', 'docker', 'run', 'usage', 'setup'):
+        if kw in (readme or '').lower():
+            run_hints.append(kw)
+    if run_hints:
+        lines.append("در README مواردی برای نصب/اجرا وجود دارد؛ معمولاً: نصب وابستگی‌ها (`pip install -r requirements.txt`) یا اجرای `docker compose up`.")
+    else:
+        lines.append("README نشانهٔ روش اجرای مشخصی ندارد؛ معمولاً باید `requirements.txt` یا `pyproject.toml` را بررسی کنید.")
+
+    lines.append("\n4) ساختار کلی و فایل‌های مهم:")
+    if top:
+        for e in top[:12]:
+            lines.append(f"- {e}")
+    else:
+        lines.append("لیست فایل‌ها در دسترس نیست.")
+
+    if picks:
+        lines.append("\nخلاصهٔ فایل‌های مهم (کوتاه):")
+        for name, txt in picks:
+            snippet = txt.strip().split('\n')[:6]
+            lines.append(f"--- {name} ---")
+            lines.extend(snippet)
+
+    lines.append("\nپیشنهادها:\n- بررسی README برای بخش 'Installation' یا 'Usage'\n- اگر می‌خواهید، توکن Gemini/API را تنظیم کنید تا توضیح کامل‌تری تولید شود.")
+    return '\n'.join(lines)

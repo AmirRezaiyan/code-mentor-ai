@@ -1,0 +1,109 @@
+import logging
+import importlib
+from asgiref.sync import sync_to_async
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+_genai_mod = None
+_import_errs = []
+for mod_path in ("google.genai", "google_genai", "google.generativeai", "google.generativeai_v1"):
+    try:
+        mod = importlib.import_module(mod_path)
+        _genai_mod = mod
+        break
+    except Exception as exc:
+        _import_errs.append((mod_path, exc))
+
+API_KEY = getattr(settings, "GEMINI_API_KEY", None)
+DEFAULT_MODEL = getattr(settings, "GEMINI_MODEL", "gemini-2.5-flash")
+
+if API_KEY:
+    logger.info("Gemini API key appears configured (will attempt calls).")
+else:
+    logger.info("Gemini API key not configured; AI calls will likely be rejected or limited.")
+
+if _genai_mod and API_KEY:
+    try:
+        configure = getattr(_genai_mod, "configure", None)
+        if callable(configure):
+            configure(api_key=API_KEY)
+    except Exception:
+        logger.debug("genai configure failed; will try client-based creation")
+
+
+async def call_gemini(prompt: str, preferred_model: str | None = None) -> str:
+    """
+    Robust wrapper supporting several genai SDK shapes.
+    Returns raw text or an error message.
+    """
+    if _genai_mod is None:
+        msgs = ", ".join([p for p, _ in _import_errs])
+        return f"⚠️ Gemini SDK not available ({msgs}). Set GEMINI_API_KEY and install google.genai." \
+               " Ensure your environment has a supported SDK."
+
+    model = preferred_model or DEFAULT_MODEL
+
+    def _sync_call():
+        try:
+            mod = _genai_mod
+
+            try:
+                Client = getattr(mod, "Client", None)
+                if Client:
+                    client = Client(api_key=API_KEY) if API_KEY else Client()
+                    if hasattr(client, "models") and hasattr(client.models, "generate_content"):
+                        resp = client.models.generate_content(model=model, contents=[prompt])
+                        text = getattr(resp, "text", None)
+                        if text:
+                            return text.strip()
+                        gens = getattr(resp, "generations", None)
+                        if gens:
+                            return getattr(gens[0], "text", str(gens[0])).strip()
+                        return str(resp)
+            except Exception:
+                pass
+
+            try:
+                models_attr = getattr(mod, "models", None)
+                if models_attr and hasattr(models_attr, "generate_content"):
+                    resp = models_attr.generate_content(model=model, contents=[prompt])
+                    text = getattr(resp, "text", None)
+                    if text:
+                        return text.strip()
+                    gens = getattr(resp, "generations", None)
+                    if gens:
+                        return getattr(gens[0], "text", str(gens[0])).strip()
+                    return str(resp)
+            except Exception:
+                pass
+
+            if hasattr(mod, "generate_text"):
+                resp = mod.generate_text(model=model, prompt=prompt)
+                return getattr(resp, "text", str(resp)).strip()
+            if hasattr(mod, "generate"):
+                resp = mod.generate(model=model, prompt=prompt)
+                return getattr(resp, "text", str(resp)).strip()
+
+            for name in ("generate_text", "generate_content", "generate"):
+                fn = getattr(mod, name, None)
+                if callable(fn):
+                    try:
+                        resp = fn(model=model, prompt=prompt)
+                        return getattr(resp, "text", str(resp)).strip()
+                    except TypeError:
+                        try:
+                            resp = fn(prompt)
+                            return getattr(resp, "text", str(resp)).strip()
+                        except Exception:
+                            pass
+
+            return "⚠️ هیچ متد سازگاری برای تولید متن در SDK یافت نشد."
+
+        except Exception as exc:
+            logger.exception("Gemini generation failed: %s", exc)
+            return f"⚠️ خطا در فراخوانی Gemini: {exc}"
+
+    result = await sync_to_async(_sync_call, thread_sensitive=False)()
+    logger.debug("call_gemini result head: %s", (result or "")[:1000])
+    return result
