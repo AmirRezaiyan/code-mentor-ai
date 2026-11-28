@@ -120,15 +120,15 @@ async def handle_submission(message: Message, state: FSMContext):
         return
 
     if streak <= 1:
-            congrats_header = (
-                "🎉 تبریک! چالش امروز با موفقیت ثبت شد ✅\n"
-                f"سلسله روزهای پیاپی شما اکنون: {streak}\n\n"
-            )
-        else:
-            congrats_header = (
-                "🎉 تبریک! چالش امروز با موفقیت ثبت شد ✅\n"
-                f"سلسله روزهای پیاپی شما اکنون: {streak} 🔥\n\n"
-            )
+        congrats_header = (
+            "🎉 تبریک! چالش امروز با موفقیت ثبت شد ✅\n"
+            f"سلسله روزهای پیاپی شما اکنون: {streak}\n\n"
+        )
+    else:
+        congrats_header = (
+            "🎉 تبریک! چالش امروز با موفقیت ثبت شد ✅\n"
+            f"سلسله روزهای پیاپی شما اکنون: {streak} 🔥\n\n"
+        )
 
     await state.clear()
 
