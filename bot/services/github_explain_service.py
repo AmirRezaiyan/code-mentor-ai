@@ -185,7 +185,7 @@ async def explain_github_repo(url: str) -> str:
         f"<repository_data>\nRepo: {owner}/{repo}\n"
         f"Description: {description}\n\n"
         f"Top-level files and directories:\n{chr(10).join(top[:200])}\n\n"
-        f"README (truncated to 30k chars):\n{readme}\n</repository_data>\n\n"
+        f"README (truncated to 30k chars):\n{readme}\n\n"
     )
 
     if picks:
@@ -193,6 +193,7 @@ async def explain_github_repo(url: str) -> str:
         for name, txt in picks:
             prompt += f"--- {name} ---\n{txt[:8000]}\n\n"
 
+    prompt += "</repository_data>\n\n"
     prompt += (
         "Now produce a short, numbered report with headings in Persian. Start with a one-line summary, then sections:\n"
         "1) What is this project? 2) Languages and frameworks 3) How to run locally (commands) 4) High-level architecture 5) Important files and where to look 6) Suggestions to improve or extend.\n"
