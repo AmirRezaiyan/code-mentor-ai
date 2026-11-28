@@ -11,40 +11,40 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 from pathlib import Path
-from dotenv import load_dotenv
 import os
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
-load_dotenv()
+from dotenv import load_dotenv
+from bot.utils.security import parse_integer_ids
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+DEBUG = _env_bool("DEBUG", default=False)
 SECRET_KEY = os.getenv("SECRET_KEY")
-DEBUG = os.getenv("DEBUG") == "True"
+if not SECRET_KEY:
+    if not DEBUG:
+        raise RuntimeError("SECRET_KEY must be configured when DEBUG is disabled.")
+    SECRET_KEY = "development-only-insecure-secret-key"
 
-DEBUG_ALLOWED_IDS = [571475508]
-
-load_dotenv(BASE_DIR / ".env")
-
-load_dotenv(BASE_DIR / ".env")
-
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    if host.strip()
+]
+DEBUG_ALLOWED_IDS = parse_integer_ids(os.getenv("DEBUG_ALLOWED_IDS", "571475508"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-AI_PROVIDER_ORDER = os.getenv("AI_PROVIDER_ORDER", "gemini").split(",")
+AI_PROVIDER_ORDER = [item.strip().lower() for item in os.getenv("AI_PROVIDER_ORDER", "gemini").split(",") if item.strip()]
 AI_RATE_LIMIT_PER_MINUTE = int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "30"))
 AI_REQUEST_TIMEOUT = int(os.getenv("AI_REQUEST_TIMEOUT", "12"))
 AI_RETRY_MAX = int(os.getenv("AI_RETRY_MAX", "2"))
-
-
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
-
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = ''
-
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
-
-ALLOWED_HOSTS = []
 
 
 # Application definition
