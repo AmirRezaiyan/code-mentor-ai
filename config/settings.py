@@ -45,6 +45,7 @@ AI_PROVIDER_ORDER = [item.strip().lower() for item in os.getenv("AI_PROVIDER_ORD
 AI_RATE_LIMIT_PER_MINUTE = int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "30"))
 AI_REQUEST_TIMEOUT = int(os.getenv("AI_REQUEST_TIMEOUT", "12"))
 AI_RETRY_MAX = int(os.getenv("AI_RETRY_MAX", "2"))
+GITHUB_EXPLAIN_COOLDOWN_SECONDS = int(os.getenv("GITHUB_EXPLAIN_COOLDOWN_SECONDS", "30"))
 
 
 # Application definition
