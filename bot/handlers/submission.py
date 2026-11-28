@@ -9,7 +9,8 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 from bot.services.code_review_service import review_code_structured
 from bot.states import ChallengeSubmission
-from bot.models import BotUser, DailyChallenge
+from bot.models import BotUser, DailyChallenge, ChallengeAttempt
+from bot.utils.security import is_payload_too_large
 from bot.services.challenge_service import verify_submission, record_challenge_done_and_compute_streak
 
 router = Router()
@@ -20,11 +21,15 @@ async def _read_document_text(message: Message) -> str | None:
         return None
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
-            filename = message.document.file_name or "upload"
-            path = os.path.join(tmpdir, filename)
+            # Never use the user-supplied filename as a filesystem path.
+            path = os.path.join(tmpdir, "submission.txt")
             await message.document.download(destination_file=path)
+            if is_payload_too_large(None, os.path.getsize(path)):
+                return None
             with open(path, "rb") as f:
-                raw = f.read()
+                raw = f.read(200_001)
+            if len(raw) > 200_000:
+                return None
             try:
                 return raw.decode("utf-8")
             except UnicodeDecodeError:
@@ -52,7 +57,7 @@ async def handle_submission(message: Message, state: FSMContext):
         submission_text = message.text.strip()
     elif message.document:
         size = getattr(message.document, "file_size", None)
-        if size and size > 200_000:
+        if is_payload_too_large(size, None):
             await message.answer("❌ فایل خیلی بزرگ است. لطفاً فایل‌های متنی کوچکتر از 200KB ارسال کنید.")
             return
         submission_text = await _read_document_text(message)
@@ -68,6 +73,14 @@ async def handle_submission(message: Message, state: FSMContext):
     dc = await sync_to_async(lambda: DailyChallenge.objects.filter(user=user, date=today).first())()
     if not dc:
         await message.answer("خطا: چالشی برای امروز پیدا نشد. لطفاً ابتدا /daily_challenge را امتحان کن.")
+        await state.clear()
+        return
+
+    already_completed = await sync_to_async(
+        lambda: ChallengeAttempt.objects.filter(user=user, date=today).exists()
+    )()
+    if already_completed:
+        await message.answer("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
         await state.clear()
         return
 
@@ -102,12 +115,11 @@ async def handle_submission(message: Message, state: FSMContext):
     created = result.get("created", False)
     streak = result.get("streak", 0)
     if not created:
-        congrats_header = (
-            "✅ شما امروز همین چالش را قبلاً ثبت کرده‌اید.\n\n"
-            "برای مشاهده تاریخچهٔ تلاش‌ها از /my_attempts استفاده کنید.\n\n"
-        )
-    else:
-        if streak <= 1:
+        await message.answer("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
+        await state.clear()
+        return
+
+    if streak <= 1:
             congrats_header = (
                 "🎉 تبریک! چالش امروز با موفقیت ثبت شد ✅\n"
                 f"سلسله روزهای پیاپی شما اکنون: {streak}\n\n"
@@ -117,6 +129,8 @@ async def handle_submission(message: Message, state: FSMContext):
                 "🎉 تبریک! چالش امروز با موفقیت ثبت شد ✅\n"
                 f"سلسله روزهای پیاپی شما اکنون: {streak} 🔥\n\n"
             )
+
+    await state.clear()
 
     try:
         feedback_obj, used_local = await review_code_structured(user.id, dc.challenge_key, submission_text, user_level=user.experience_level or "junior")
