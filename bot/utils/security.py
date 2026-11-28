@@ -1,0 +1,46 @@
+"""Dependency-free helpers for input validation."""
+from __future__ import annotations
+import re
+from urllib.parse import urlsplit
+
+
+def parse_integer_ids(value: str) -> list[int]:
+    identifiers = []
+    for item in value.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            identifiers.append(int(item))
+        except ValueError:
+            continue
+    return identifiers
+
+
+def is_debug_user_allowed(user_id: int | None, allowed_ids: list[int]) -> bool:
+    return user_id is not None and user_id in allowed_ids
+
+
+def is_payload_too_large(reported_size: int | None, actual_size: int | None, limit: int = 200_000) -> bool:
+    return any(size is not None and size > limit for size in (reported_size, actual_size))
+
+
+def parse_github_repo_url(url: str) -> tuple[str, str] | None:
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return None
+    if parsed.scheme not in {"http", "https"} or parsed.hostname != "github.com":
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) < 2:
+        return None
+    owner, repository = parts[0], parts[1]
+    if repository.endswith(".git"):
+        repository = repository[:-4]
+    valid = re.compile(r"^[A-Za-z0-9_.-]+$")
+    if not valid.fullmatch(owner) or not valid.fullmatch(repository):
+        return None
+    if owner in {".", ".."} or repository in {".", ".."}:
+        return None
+    return owner, repository
