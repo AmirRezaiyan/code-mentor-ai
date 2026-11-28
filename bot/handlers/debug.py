@@ -3,16 +3,28 @@ from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from asgiref.sync import sync_to_async
+from django.conf import settings
 
 from bot.models import BotUser
+from bot.utils.security import is_debug_user_allowed
 from bot.services.debug_service import debug_code_prompt
 
 router = Router()
 logger = logging.getLogger(__name__)
 logger.info("bot.handlers.debug module imported")
 
+
+def _is_debug_allowed(user_id: int | None) -> bool:
+    return is_debug_user_allowed(user_id, settings.DEBUG_ALLOWED_IDS)
+
+
 @router.message(Command("debug"))
 async def debug_command(message: Message):
+    user_id = getattr(message.from_user, "id", None)
+    if not _is_debug_allowed(user_id):
+        await message.answer("⛔ دسترسی به این قابلیت برای حساب شما فعال نیست.")
+        return
+
     logger.info("debug_command called by %s", getattr(message.from_user, "id", None))
     def _get_or_create():
         obj, created = BotUser.objects.get_or_create(telegram_id=message.from_user.id, defaults={"username": getattr(message.from_user, "username", None)})
@@ -46,6 +58,10 @@ async def debug_command(message: Message):
 
 @router.callback_query(F.data.startswith("debug:"))
 async def debug_callback(query: CallbackQuery):
+    if not _is_debug_allowed(getattr(query.from_user, "id", None)):
+        await query.answer("⛔ دسترسی مجاز نیست.", show_alert=True)
+        return
+
     logger.info("debug_callback by %s data=%s", getattr(query.from_user, "id", None), query.data)
     data = query.data or ""
     action = data.split(":", 1)[1] if ":" in data else ""
@@ -89,6 +105,9 @@ def _looks_like_code(text: str) -> bool:
 
 @router.message(lambda m: bool(m.text) and not m.text.strip().startswith("/"))
 async def debug_message_listener(message: Message):
+    if not _is_debug_allowed(getattr(message.from_user, "id", None)):
+        return
+
     logger.info("debug_message_listener called by %s", getattr(message.from_user, "id", None))
     user = await sync_to_async(lambda: BotUser.objects.filter(telegram_id=message.from_user.id).first())()
     if not user:
