@@ -1,6 +1,8 @@
 """Dependency-free helpers for input validation."""
 from __future__ import annotations
 import re
+import threading
+import time
 from urllib.parse import urlsplit
 
 
@@ -44,3 +46,22 @@ def parse_github_repo_url(url: str) -> tuple[str, str] | None:
     if owner in {".", ".."} or repository in {".", ".."}:
         return None
     return owner, repository
+
+
+class UserRateLimiter:
+    """Process-local per-user cooldown limiter."""
+
+    def __init__(self, cooldown_seconds: float, clock=time.monotonic):
+        self.cooldown_seconds = max(0.0, float(cooldown_seconds))
+        self._clock = clock
+        self._last_request: dict[int, float] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, user_id: int) -> bool:
+        now = self._clock()
+        with self._lock:
+            previous = self._last_request.get(user_id)
+            if previous is not None and now - previous < self.cooldown_seconds:
+                return False
+            self._last_request[user_id] = now
+            return True
