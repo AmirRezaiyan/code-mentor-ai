@@ -4,6 +4,7 @@ from bot.utils.security import (
     is_debug_user_allowed,
     is_payload_too_large,
     parse_github_repo_url,
+    UserRateLimiter,
     parse_integer_ids,
 )
 
@@ -29,6 +30,15 @@ class SecurityHelpersTests(unittest.TestCase):
         self.assertIsNone(parse_github_repo_url("https://evil.example/example/project"))
         self.assertIsNone(parse_github_repo_url("https://github.com/example"))
         self.assertIsNone(parse_github_repo_url("javascript://github.com/example/project"))
+
+    def test_user_rate_limiter_enforces_cooldown_per_user(self):
+        now = [100.0]
+        limiter = UserRateLimiter(30, clock=lambda: now[0])
+        self.assertTrue(limiter.allow(1))
+        self.assertFalse(limiter.allow(1))
+        self.assertTrue(limiter.allow(2))
+        now[0] += 30
+        self.assertTrue(limiter.allow(1))
 
 
 if __name__ == "__main__":
