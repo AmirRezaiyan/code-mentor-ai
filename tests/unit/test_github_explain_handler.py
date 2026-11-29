@@ -1,0 +1,88 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from tests import support
+from bot.handlers import github_explain
+from bot.utils.security import UserRateLimiter
+
+
+class FakeMessage:
+    def __init__(self, user_id=1, text=""):
+        self.from_user = SimpleNamespace(id=user_id) if user_id is not None else None
+        self.text = text
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
+class GitHubExplainHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.limiter_patch = patch.object(github_explain, "_explain_limiter", UserRateLimiter(30))
+        self.limiter_patch.start()
+        self.addCleanup(self.limiter_patch.stop)
+        self.service_patch = patch.object(github_explain, "explain_github_repo", AsyncMock(return_value="project summary"))
+        self.service = self.service_patch.start()
+        self.addCleanup(self.service_patch.stop)
+
+    async def test_command_accepts_a_valid_repository_url(self):
+        message = FakeMessage(text="/explain_github https://github.com/acme/widget")
+        await github_explain.explain_github_command(message)
+        self.service.assert_awaited_once_with("https://github.com/acme/widget")
+        self.assertEqual(message.answers[-1], "project summary")
+
+    async def test_command_rejects_invalid_url_without_calling_service(self):
+        message = FakeMessage(text="/explain_github https://example.com/acme/widget")
+        await github_explain.explain_github_command(message)
+        self.service.assert_not_awaited()
+        self.assertIn("معتبر", message.answers[-1])
+
+    async def test_command_without_link_prompts_user(self):
+        message = FakeMessage(text="/explain_github")
+        await github_explain.explain_github_command(message)
+        self.service.assert_not_awaited()
+        self.assertIn("لینک", message.answers[-1])
+
+    async def test_command_and_message_share_one_rate_limit(self):
+        command = FakeMessage(user_id=8, text="/explain_github https://github.com/acme/one")
+        message = FakeMessage(user_id=8, text="https://github.com/acme/two")
+        await github_explain.explain_github_command(command)
+        await github_explain.catch_github_url(message)
+        self.assertEqual(self.service.await_count, 1)
+        self.assertIn("صبر", message.answers[-1])
+
+    async def test_different_users_have_independent_rate_limits(self):
+        first = FakeMessage(user_id=8, text="https://github.com/acme/one")
+        second = FakeMessage(user_id=9, text="https://github.com/acme/two")
+        await github_explain.catch_github_url(first)
+        await github_explain.catch_github_url(second)
+        self.assertEqual(self.service.await_count, 2)
+
+    async def test_missing_from_user_is_rate_limited_safely(self):
+        message = FakeMessage(user_id=None, text="https://github.com/acme/widget")
+        await github_explain.catch_github_url(message)
+        self.service.assert_not_awaited()
+        self.assertIn("صبر", message.answers[-1])
+
+    async def test_command_without_from_user_is_denied_safely(self):
+        message = FakeMessage(user_id=None, text="/explain_github https://github.com/acme/widget")
+        await github_explain.explain_github_command(message)
+        self.service.assert_not_awaited()
+        self.assertIn("صبر", message.answers[-1])
+
+    async def test_service_errors_are_reported_for_both_routes(self):
+        self.service.side_effect = RuntimeError("service unavailable")
+        command = FakeMessage(user_id=8, text="/explain_github https://github.com/acme/one")
+        await github_explain.explain_github_command(command)
+        self.assertTrue(any("خطا" in answer for answer in command.answers))
+
+        self.service.reset_mock(side_effect=True)
+        self.service.side_effect = RuntimeError("service unavailable")
+        message = FakeMessage(user_id=9, text="https://github.com/acme/two")
+        await github_explain.catch_github_url(message)
+        self.assertTrue(any("خطا" in answer for answer in message.answers))
+
+
+if __name__ == "__main__":
+    unittest.main()

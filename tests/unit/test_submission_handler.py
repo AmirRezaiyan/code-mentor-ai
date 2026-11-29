@@ -1,0 +1,348 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from tests import support  # Initializes Django and an isolated in-memory test database.
+from bot.handlers import submission
+
+
+class FakeState:
+    def __init__(self):
+        self.cleared = False
+        self.data = {"challenge_key": "today-key"}
+
+    async def get_data(self):
+        return self.data
+
+    async def clear(self):
+        self.cleared = True
+
+
+class FakeMessage:
+    def __init__(self, text=None, document=None, user_id=73):
+        self.text = text
+        self.document = document
+        self.from_user = SimpleNamespace(id=user_id, username="tester")
+        self.answers = []
+
+    async def answer(self, text, **kwargs):
+        self.answers.append(text)
+
+
+class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.user = SimpleNamespace(id=1, telegram_id=73, experience_level="junior")
+        self.challenge = SimpleNamespace(challenge_key="today-key")
+        self.feedback = SimpleNamespace(score=0.8, strengths="clear", weaknesses="", suggestions="test")
+        self.state = FakeState()
+        self.sync_adapter = patch.object(submission, "sync_to_async", self._sync_to_async)
+        self.sync_adapter.start()
+        self.addCleanup(self.sync_adapter.stop)
+
+    @staticmethod
+    def _sync_to_async(func, **kwargs):
+        async def run(*args, **inner_kwargs):
+            return func(*args, **inner_kwargs)
+        return run
+
+    def _database_mocks(self, *, completed=False):
+        user_query = Mock()
+        user_query.first.return_value = self.user
+        challenge_query = Mock()
+        challenge_query.first.return_value = self.challenge
+        attempt_query = Mock()
+        attempt_query.exists.return_value = completed
+        return (
+            patch.object(submission.BotUser.objects, "filter", return_value=user_query),
+            patch.object(submission.DailyChallenge.objects, "filter", return_value=challenge_query),
+            patch.object(submission.ChallengeAttempt.objects, "filter", return_value=attempt_query),
+            patch.object(submission, "acquire_submission_claim", return_value="claim-token"),
+            patch.object(submission, "release_submission_claim"),
+            patch.object(submission, "finalize_submission", return_value={"created": True, "streak": 2}),
+        )
+
+    def _start_database_mocks(self, *, completed=False):
+        patches = self._database_mocks(completed=completed)
+        mocks = [item.start() for item in patches]
+        for item in patches:
+            self.addCleanup(item.stop)
+        return mocks
+
+    async def test_plain_text_submission_is_verified_recorded_and_clears_state(self):
+        message = FakeMessage(text="def solve():\n    return 42")
+        database_mocks = self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": True, "score": 1, "reason": ""}))
+        reviewer = patch.object(submission, "review_code_structured", AsyncMock(return_value=(self.feedback, False)))
+        verifier_mock = verifier.start()
+        reviewer_mock = reviewer.start()
+        for item in (verifier, reviewer):
+            self.addCleanup(item.stop)
+
+        await submission.handle_submission(message, self.state)
+
+        verifier_mock.assert_awaited_once_with(self.user, self.challenge, message.text)
+        database_mocks[-1].assert_called_once_with(1, submission.timezone.localdate(), "claim-token", "today-key")
+        reviewer_mock.assert_awaited_once()
+        database_mocks[-2].assert_not_called()
+        self.assertTrue(self.state.cleared)
+        self.assertIn("نمره شما", message.answers[-1])
+        self.assertIn("اکنون: 2", message.answers[-1])
+
+    async def test_already_completed_submission_skips_expensive_ai(self):
+        message = FakeMessage(text="print('solution')")
+        database_mocks = self._start_database_mocks(completed=True)
+        verifier = patch.object(submission, "verify_submission", AsyncMock())
+        verifier_mock = verifier.start()
+        self.addCleanup(verifier.stop)
+
+        await submission.handle_submission(message, self.state)
+
+        verifier_mock.assert_not_awaited()
+        database_mocks[3].assert_not_called()
+        database_mocks[-1].assert_not_called()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("قبلاً ثبت" in answer for answer in message.answers))
+
+    async def test_failed_claim_acquisition_stops_before_verification(self):
+        database_mocks = self._start_database_mocks()
+        database_mocks[3].return_value = None
+        verifier = patch.object(submission, "verify_submission", AsyncMock())
+        verifier_mock = verifier.start()
+        self.addCleanup(verifier.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        verifier_mock.assert_not_awaited()
+        database_mocks[-1].assert_not_called()
+        database_mocks[-2].assert_not_called()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("در حال بررسی" in answer for answer in message.answers))
+
+    async def test_rejected_verification_releases_claim_and_keeps_submission_state(self):
+        database_mocks = self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": False, "score": 0.4, "reason": "incomplete"}))
+        verifier.start()
+        self.addCleanup(verifier.stop)
+        message = FakeMessage(text="print('partial')")
+
+        await submission.handle_submission(message, self.state)
+
+        database_mocks[-2].assert_called_once_with(1, submission.timezone.localdate(), "claim-token")
+        database_mocks[-1].assert_not_called()
+        self.assertFalse(self.state.cleared)
+        self.assertTrue(any("مرتبط یا کامل نیست" in answer for answer in message.answers))
+
+    async def test_malformed_verification_result_releases_claim_without_finalizing(self):
+        database_mocks = self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": "false", "score": 0.4}))
+        verifier.start()
+        self.addCleanup(verifier.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        database_mocks[-2].assert_called_once()
+        database_mocks[-1].assert_not_called()
+        self.assertTrue(self.state.cleared)
+        self.assertFalse(any("تبریک" in answer for answer in message.answers))
+
+    async def test_malformed_finalizer_result_is_never_reported_as_success(self):
+        database_mocks = self._start_database_mocks()
+        database_mocks[-1].return_value = {"created": True, "streak": "two"}
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": True, "score": 1, "reason": ""}))
+        reviewer = patch.object(submission, "review_code_structured", AsyncMock())
+        verifier.start()
+        reviewer_mock = reviewer.start()
+        self.addCleanup(verifier.stop)
+        self.addCleanup(reviewer.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        reviewer_mock.assert_not_awaited()
+        self.assertTrue(self.state.cleared)
+        self.assertFalse(any("تبریک" in answer for answer in message.answers))
+        self.assertTrue(any("زنجیره" in answer for answer in message.answers))
+
+    async def test_claim_lost_during_finalization_is_not_reported_as_success(self):
+        database_mocks = self._start_database_mocks()
+        database_mocks[-1].return_value = {"error": "claim_lost"}
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": True, "score": 1, "reason": ""}))
+        reviewer = patch.object(submission, "review_code_structured", AsyncMock())
+        verifier.start()
+        reviewer_mock = reviewer.start()
+        self.addCleanup(verifier.stop)
+        self.addCleanup(reviewer.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        reviewer_mock.assert_not_awaited()
+        database_mocks[-2].assert_called_once()
+        self.assertTrue(self.state.cleared)
+        self.assertFalse(any("تبریک" in answer for answer in message.answers))
+
+    async def test_missing_user_and_daily_challenge_clear_state_without_ai(self):
+        database_mocks = self._start_database_mocks()
+        database_mocks[0].return_value.first.return_value = None
+        verifier = patch.object(submission, "verify_submission", AsyncMock())
+        verifier_mock = verifier.start()
+        self.addCleanup(verifier.stop)
+        missing_user_message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(missing_user_message, self.state)
+
+        verifier_mock.assert_not_awaited()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("کاربری پیدا نشد" in answer for answer in missing_user_message.answers))
+
+        self.state = FakeState()
+        database_mocks[0].return_value.first.return_value = self.user
+        database_mocks[1].return_value.first.return_value = None
+        missing_challenge_message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(missing_challenge_message, self.state)
+
+        verifier_mock.assert_not_awaited()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("چالشی برای امروز" in answer for answer in missing_challenge_message.answers))
+
+    async def test_feedback_failure_does_not_undo_successful_completion(self):
+        database_mocks = self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": True, "score": 1, "reason": ""}))
+        reviewer = patch.object(submission, "review_code_structured", AsyncMock(side_effect=RuntimeError("feedback service down")))
+        verifier.start()
+        reviewer.start()
+        self.addCleanup(verifier.stop)
+        self.addCleanup(reviewer.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        database_mocks[-1].assert_called_once()
+        database_mocks[-2].assert_not_called()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("تبریک" in answer for answer in message.answers))
+        self.assertTrue(any("بازخورد AI فعلاً ممکن نیست" in answer for answer in message.answers))
+
+    async def test_file_download_failure_is_reported_without_verification(self):
+        document = SimpleNamespace(file_name="solution.py", file_size=20, download=AsyncMock(side_effect=OSError("network")))
+        message = FakeMessage(document=document)
+        self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock())
+        verifier_mock = verifier.start()
+        self.addCleanup(verifier.stop)
+
+        await submission.handle_submission(message, self.state)
+
+        verifier_mock.assert_not_awaited()
+        self.assertTrue(any("قابل خواندن نبود" in answer for answer in message.answers))
+        self.assertTrue(self.state.cleared)
+
+    async def test_declared_oversized_file_is_rejected_before_download(self):
+        document = SimpleNamespace(file_name="solution.py", file_size=200_001, download=AsyncMock())
+        message = FakeMessage(document=document)
+        self._start_database_mocks()
+
+        await submission.handle_submission(message, self.state)
+
+        document.download.assert_not_awaited()
+        self.assertTrue(any("خیلی بزرگ" in answer for answer in message.answers))
+        self.assertTrue(self.state.cleared)
+
+    async def test_unsupported_file_extension_is_rejected(self):
+        document = SimpleNamespace(file_name="payload.exe", file_size=10, download=AsyncMock())
+        message = FakeMessage(document=document)
+        self._start_database_mocks()
+
+        await submission.handle_submission(message, self.state)
+
+        document.download.assert_not_awaited()
+        self.assertTrue(any("پشتیبانی نمی‌شود" in answer for answer in message.answers))
+        self.assertTrue(self.state.cleared)
+
+    async def test_valid_python_file_is_downloaded_and_submitted(self):
+        async def write_submission(destination_file):
+            Path(destination_file).write_text("print('solution')", encoding="utf-8")
+
+        document = SimpleNamespace(file_name="solution.py", file_size=20, download=write_submission)
+        message = FakeMessage(document=document)
+        self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": True, "score": 1, "reason": ""}))
+        reviewer = patch.object(submission, "review_code_structured", AsyncMock(return_value=(self.feedback, False)))
+        verifier_mock = verifier.start()
+        reviewer_mock = reviewer.start()
+        for item in (verifier, reviewer):
+            self.addCleanup(item.stop)
+
+        await submission.handle_submission(message, self.state)
+
+        verifier_mock.assert_awaited_once_with(self.user, self.challenge, "print('solution')")
+        reviewer_mock.assert_awaited_once()
+        self.assertTrue(self.state.cleared)
+
+    async def test_database_recording_failure_releases_claim_and_clears_state(self):
+        message = FakeMessage(text="print('solution')")
+        database_mocks = self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": True, "score": 1, "reason": ""}))
+        database_mocks[-1].side_effect = RuntimeError("database unavailable")
+        verifier.start()
+        self.addCleanup(verifier.stop)
+        release_mock = database_mocks[-2]
+
+        await submission.handle_submission(message, self.state)
+
+        release_mock.assert_called_once()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("خطایی" in answer for answer in message.answers))
+
+    async def test_actual_download_size_is_enforced(self):
+        async def write_oversized(destination_file):
+            Path(destination_file).write_bytes(b"x" * 200_001)
+
+        document = SimpleNamespace(download=write_oversized)
+        result = await submission._read_document_text(SimpleNamespace(document=document))
+        self.assertIsNone(result)
+
+    async def test_user_filename_cannot_escape_temporary_directory(self):
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside, "escaped.txt")
+            async def write_submission(destination_file):
+                Path(destination_file).write_text("print('safe')", encoding="utf-8")
+
+            document = SimpleNamespace(file_name="../../escaped.txt", download=write_submission)
+            result = await submission._read_document_text(SimpleNamespace(document=document))
+
+            self.assertEqual(result, "print('safe')")
+            self.assertFalse(target.exists())
+
+    async def test_verification_failure_clears_state_and_does_not_record_attempt(self):
+        message = FakeMessage(text="print('solution')")
+        database_mocks = self._start_database_mocks()
+        verifier = patch.object(submission, "verify_submission", AsyncMock(side_effect=RuntimeError("AI unavailable")))
+        verifier_mock = verifier.start()
+        self.addCleanup(verifier.stop)
+
+        await submission.handle_submission(message, self.state)
+
+        database_mocks[-1].assert_not_called()
+        database_mocks[-2].assert_called_once()
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(any("خطایی" in answer for answer in message.answers))
+
+    async def test_cancel_command_clears_pending_submission(self):
+        cancel = getattr(submission, "cancel_submission", None)
+        self.assertIsNotNone(cancel, "submission handler should expose a dedicated cancel path")
+        message = FakeMessage(text="/cancel")
+
+        await cancel(message, self.state)
+
+        self.assertTrue(self.state.cleared)
+        self.assertTrue(message.answers)
+
+
+if __name__ == "__main__":
+    unittest.main()
