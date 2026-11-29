@@ -63,30 +63,32 @@ async def handle_submission(message: Message, state: FSMContext):
     data = await state.get_data()
     challenge_key = data.get("challenge_key")
 
+    async def answer_and_clear(text: str):
+        try:
+            await message.answer(text)
+        finally:
+            await state.clear()
+
     user_id = getattr(getattr(message, "from_user", None), "id", None)
     if user_id is None:
-        await message.answer("⚠️ شناسه کاربر در دسترس نیست. لطفاً دوباره تلاش کن.")
-        await state.clear()
+        await answer_and_clear("⚠️ شناسه کاربر در دسترس نیست. لطفاً دوباره تلاش کن.")
         return
 
     if message.document:
         filename = getattr(message.document, "file_name", None) or ""
         extension = os.path.splitext(filename)[1].lower()
         if extension not in ALLOWED_SUBMISSION_EXTENSIONS:
-            await message.answer("❌ نوع فایل پشتیبانی نمی‌شود. لطفاً فایل متنی یا کد با پسوند مجاز ارسال کنید.")
-            await state.clear()
+            await answer_and_clear("❌ نوع فایل پشتیبانی نمی‌شود. لطفاً فایل متنی یا کد با پسوند مجاز ارسال کنید.")
             return
 
     try:
         user = await sync_to_async(lambda: BotUser.objects.filter(telegram_id=user_id).first())()
     except Exception as exc:
         logger.exception("Failed to load submission user: %s", exc)
-        await message.answer("❌ خطایی هنگام دریافت اطلاعات کاربر رخ داد.")
-        await state.clear()
+        await answer_and_clear("❌ خطایی هنگام دریافت اطلاعات کاربر رخ داد.")
         return
     if not user:
-        await message.answer("⚠️ کاربری پیدا نشد. ابتدا /start بزن.")
-        await state.clear()
+        await answer_and_clear("⚠️ کاربری پیدا نشد. ابتدا /start بزن.")
         return
 
     submission_text = None
@@ -95,18 +97,15 @@ async def handle_submission(message: Message, state: FSMContext):
     elif message.document:
         size = getattr(message.document, "file_size", None)
         if is_payload_too_large(size, None):
-            await message.answer("❌ فایل خیلی بزرگ است. لطفاً فایل‌های متنی کوچکتر از 200KB ارسال کنید.")
-            await state.clear()
+            await answer_and_clear("❌ فایل خیلی بزرگ است. لطفاً فایل‌های متنی کوچکتر از 200KB ارسال کنید.")
             return
         submission_text = await _read_document_text(message)
         if not submission_text:
-            await message.answer("فایل قابل خواندن نبود — لطفاً کد را به صورت متن (paste) یا فایل متنی ارسال کن.")
-            await state.clear()
+            await answer_and_clear("فایل قابل خواندن نبود — لطفاً کد را به صورت متن (paste) یا فایل متنی ارسال کن.")
             return
 
     if not submission_text or not submission_text.strip():
-        await message.answer("متن کدی پیدا نشد. لطفاً کد را به صورت متن ارسال کن یا یک فایل متنی آپلود کن.")
-        await state.clear()
+        await answer_and_clear("متن کدی پیدا نشد. لطفاً کد را به صورت متن ارسال کن یا یک فایل متنی آپلود کن.")
         return
 
     today = timezone.localdate()
@@ -114,12 +113,10 @@ async def handle_submission(message: Message, state: FSMContext):
         dc = await sync_to_async(lambda: DailyChallenge.objects.filter(user=user, date=today).first())()
     except Exception as exc:
         logger.exception("Failed to load today's challenge: %s", exc)
-        await message.answer("❌ خطایی هنگام دریافت چالش امروز رخ داد.")
-        await state.clear()
+        await answer_and_clear("❌ خطایی هنگام دریافت چالش امروز رخ داد.")
         return
     if not dc:
-        await message.answer("خطا: چالشی برای امروز پیدا نشد. لطفاً ابتدا /daily_challenge را امتحان کن.")
-        await state.clear()
+        await answer_and_clear("خطا: چالشی برای امروز پیدا نشد. لطفاً ابتدا /daily_challenge را امتحان کن.")
         return
 
     try:
@@ -128,24 +125,20 @@ async def handle_submission(message: Message, state: FSMContext):
         )()
     except Exception as exc:
         logger.exception("Failed to check today's submission: %s", exc)
-        await message.answer("❌ خطایی هنگام بررسی وضعیت چالش رخ داد.")
-        await state.clear()
+        await answer_and_clear("❌ خطایی هنگام بررسی وضعیت چالش رخ داد.")
         return
     if already_completed:
-        await message.answer("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
-        await state.clear()
+        await answer_and_clear("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
         return
 
     try:
         claim_token = await sync_to_async(acquire_submission_claim)(user, today)
     except Exception as exc:
         logger.exception("Failed to reserve daily submission: %s", exc)
-        await message.answer("❌ خطایی هنگام آماده‌سازی ثبت تلاش رخ داد.")
-        await state.clear()
+        await answer_and_clear("❌ خطایی هنگام آماده‌سازی ثبت تلاش رخ داد.")
         return
     if claim_token is None:
-        await message.answer("⏳ ارسال امروز در حال بررسی است. لطفاً کمی صبر کنید.")
-        await state.clear()
+        await answer_and_clear("⏳ ارسال امروز در حال بررسی است. لطفاً کمی صبر کنید.")
         return
 
     async def release_claim():
@@ -167,14 +160,12 @@ async def handle_submission(message: Message, state: FSMContext):
     except Exception as exc:
         logger.exception("verify_submission error: %s", exc)
         await release_claim()
-        await message.answer("⚠️ خطایی هنگام بررسی کد رخ داد — بعداً تلاش کن.")
-        await state.clear()
+        await answer_and_clear("⚠️ خطایی هنگام بررسی کد رخ داد — بعداً تلاش کن.")
         return
 
     if not isinstance(verdict, dict) or not isinstance(verdict.get("ok"), bool):
         await release_claim()
-        await message.answer("⚠️ پاسخ بررسی کد معتبر نبود — لطفاً دوباره تلاش کن.")
-        await state.clear()
+        await answer_and_clear("⚠️ پاسخ بررسی کد معتبر نبود — لطفاً دوباره تلاش کن.")
         return
 
     ok = verdict["ok"]
@@ -185,8 +176,7 @@ async def handle_submission(message: Message, state: FSMContext):
     reason = verdict.get("reason", "")
     if not math.isfinite(score) or not 0 <= score <= 1:
         await release_claim()
-        await message.answer("⚠️ پاسخ بررسی کد معتبر نبود — لطفاً دوباره تلاش کن.")
-        await state.clear()
+        await answer_and_clear("⚠️ پاسخ بررسی کد معتبر نبود — لطفاً دوباره تلاش کن.")
         return
     if not isinstance(reason, str):
         reason = str(reason)
@@ -205,42 +195,36 @@ async def handle_submission(message: Message, state: FSMContext):
     except Exception as exc:
         logger.exception("Failed to record challenge attempt: %s", exc)
         await release_claim()
-        await message.answer("❌ خطایی هنگام ثبت تلاش رخ داد.")
-        await state.clear()
+        await answer_and_clear("❌ خطایی هنگام ثبت تلاش رخ داد.")
         return
     if not isinstance(result, dict):
         await release_claim()
-        await message.answer("❌ پاسخ ثبت تلاش معتبر نبود.")
-        await state.clear()
+        await answer_and_clear("❌ پاسخ ثبت تلاش معتبر نبود.")
         return
     if result.get("error"):
         await release_claim()
         if result["error"] == "claim_lost":
-            await message.answer("⏳ زمان بررسی این ارسال به پایان رسیده است؛ لطفاً دوباره ارسال کنید.")
+            await answer_and_clear("⏳ زمان بررسی این ارسال به پایان رسیده است؛ لطفاً دوباره ارسال کنید.")
         elif result["error"] == "already_completed":
-            await message.answer("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
+            await answer_and_clear("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
         else:
-            await message.answer("❌ خطایی هنگام ثبت تلاش رخ داد.")
-        await state.clear()
+            await answer_and_clear("❌ خطایی هنگام ثبت تلاش رخ داد.")
         return
 
     created = result.get("created")
     if created is False:
         await release_claim()
-        await message.answer("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
-        await state.clear()
+        await answer_and_clear("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
         return
     if created is not True:
         await release_claim()
-        await message.answer("❌ پاسخ ثبت تلاش معتبر نبود.")
-        await state.clear()
+        await answer_and_clear("❌ پاسخ ثبت تلاش معتبر نبود.")
         return
 
     streak = result.get("streak")
     if isinstance(streak, bool) or not isinstance(streak, int) or streak < 1:
         logger.error("Finalizer returned invalid streak value: %r", streak)
-        await message.answer("❌ تلاش ثبت شد، اما وضعیت زنجیره قابل محاسبه نبود.")
-        await state.clear()
+        await answer_and_clear("❌ تلاش ثبت شد، اما وضعیت زنجیره قابل محاسبه نبود.")
         return
 
     if streak <= 1:

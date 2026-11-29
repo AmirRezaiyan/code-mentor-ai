@@ -343,6 +343,16 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.state.cleared)
         self.assertTrue(message.answers)
 
+    async def test_fsm_is_cleared_even_if_terminal_telegram_response_fails(self):
+        self._start_database_mocks()
+        message = FakeMessage(text="")
+        message.answer = AsyncMock(side_effect=RuntimeError("Telegram unavailable"))
+
+        with self.assertRaisesRegex(RuntimeError, "Telegram unavailable"):
+            await submission.handle_submission(message, self.state)
+
+        self.assertTrue(self.state.cleared)
+
 
 if __name__ == "__main__":
     unittest.main()
