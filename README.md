@@ -214,24 +214,41 @@ Install the project's pinned runtime dependencies:
 
 python -m pip install -r requirements.txt
 
-4. Configure Environment Variables
+4. Configure Environment
 
-Create a ".env" file in the project root:
+Create a local ".env" file from the template.
 
-BOT_TOKEN=your_telegram_bot_token
-SECRET_KEY=your_django_secret_key
-DEBUG=True
+Windows PowerShell:
 
-GEMINI_API_KEY=your_gemini_api_key
+```powershell
+Copy-Item .env.example .env
+```
 
-AI_PROVIDER_ORDER=gemini
-AI_RATE_LIMIT_PER_MINUTE=30
-AI_REQUEST_TIMEOUT=12
-AI_RETRY_MAX=2
+Linux / macOS:
 
-Replace the placeholder values with your own credentials.
+```sh
+cp .env.example .env
+```
 
-Never commit your ".env" file or expose API keys and bot tokens publicly.
+Copy the file only when you do not already have a configured ".env", so you do not overwrite local settings. Then edit the values as needed:
+
+| Variable | Requirement and behavior |
+| --- | --- |
+| `BOT_TOKEN` | Required to start the Telegram bot. The placeholder does not connect to Telegram. |
+| `SECRET_KEY` | Optional with `DEBUG=true`; blank uses the application's built-in development-only key. Required when `DEBUG` is false; use a unique, secure key outside local development. |
+| `DEBUG` | Optional; defaults to `false`. Accepts `true`, `1`, `yes`, `on` or `false`, `0`, `no`, `off` (case-insensitive). Use `true` only for local development. |
+| `ALLOWED_HOSTS` | Optional comma-separated hostnames; defaults to `localhost,127.0.0.1`. |
+| `DEBUG_ALLOWED_IDS` | Optional comma-separated Telegram user IDs allowed to use debug controls; empty by default. Invalid entries are ignored. |
+| `GEMINI_API_KEY` | Optional unless you want Gemini AI calls. With the default non-strict AI configuration, the mock provider can be used as fallback. |
+| `AI_PROVIDER_ORDER` | Optional comma-separated provider order (`gemini`, `mock`); defaults to `gemini`. |
+| `AI_STRICT` | Optional; defaults to `0`. Only the exact value `1` disables the mock fallback. |
+| `AI_RATE_LIMIT_PER_MINUTE` | Optional positive integer; defaults to `30` requests per user per minute. |
+| `AI_REQUEST_TIMEOUT` | Optional positive integer number of seconds; defaults to `12`. |
+| `AI_RETRY_MAX` | Optional non-negative integer retries per provider; defaults to `2`. Set to `0` to disable retries. |
+| `GITHUB_EXPLAIN_COOLDOWN_SECONDS` | Optional positive integer per-user cooldown; defaults to `30` seconds. GitHub analysis does not require a GitHub token. |
+| `SUBMISSION_CLAIM_TIMEOUT_SECONDS` | Optional positive integer reservation timeout; defaults to `300` seconds. |
+
+The numeric settings must be integers greater than zero, except `AI_RETRY_MAX`, which may be zero. The local ".env" is ignored by Git and must never be committed. Keep real tokens and keys out of source control; ".env.example" contains placeholders only.
 
 5. Apply Database Migrations
 
