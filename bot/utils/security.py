@@ -5,6 +5,12 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+ALLOWED_SUBMISSION_EXTENSIONS = frozenset({
+    ".c", ".cpp", ".cs", ".css", ".go", ".html", ".java", ".js", ".json",
+    ".kt", ".md", ".php", ".py", ".rb", ".rs", ".sh", ".sql", ".swift",
+    ".ts", ".txt",
+})
+
 
 def parse_integer_ids(value: str) -> list[int]:
     identifiers = []

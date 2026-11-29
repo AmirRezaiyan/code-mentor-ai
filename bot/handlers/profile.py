@@ -1,10 +1,17 @@
-from aiogram import Router
-from aiogram.types import Message
+import logging
+
+from aiogram import F, Router
+from aiogram.types import CallbackQuery, Message
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from asgiref.sync import sync_to_async
 from bot.models import BotUser
+from bot.states import Onboarding
+from bot.ui.keyboards import PROFILE_BUTTON, main_menu_keyboard, onboarding_keyboard, profile_keyboard
+from bot.ui.messages import format_profile
 
 router = Router()
+logger = logging.getLogger(__name__)
 
 @sync_to_async
 def get_user(telegram_id):
@@ -14,18 +21,35 @@ def get_user(telegram_id):
         return None
 
 @router.message(Command("profile"))
+@router.message(F.text == PROFILE_BUTTON)
 async def profile_handler(message: Message):
-    user = await get_user(message.from_user.id)
-    if not user:
-        await message.answer("⚠️ اطلاعاتی پیدا نشد. لطفاً ابتدا با /start وارد شو.")
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("شناسهٔ کاربری در دسترس نیست. لطفاً دوباره تلاش کن.")
         return
-    created_at = user.created_at.strftime("%Y-%m-%d %H:%M:%S") if user.created_at else "—"
+    try:
+        user = await get_user(user_id)
+    except Exception:
+        logger.exception("Could not load profile for user_id=%s", user_id)
+        await message.answer("فعلاً نتوانستم پروفایلت را بارگذاری کنم. کمی بعد دوباره تلاش کن.", reply_markup=main_menu_keyboard())
+        return
+    if not user:
+        await message.answer("پروفایلی پیدا نشد. برای شروع /start را بزن.", reply_markup=main_menu_keyboard())
+        return
     await message.answer(
-        f"👤 پروفایل تو:\n\n"
-        f"🆔 تلگرام: {user.telegram_id}\n"
-        f"💻 نام کاربری: {user.username or 'ثبت نشده'}\n"
-        f"📝 زبان برنامه‌نویسی: {user.primary_language or 'ثبت نشده'}\n"
-        f"📈 سطح تجربه: {user.experience_level or 'ثبت نشده'}\n"
-        f"🎯 هدف: {user.goal or 'ثبت نشده'}\n"
-        f"⏱ ثبت شده: {created_at}"
+        format_profile(user),
+        parse_mode="HTML",
+        reply_markup=profile_keyboard(),
     )
+
+
+@router.callback_query(F.data == "profile:edit")
+async def edit_profile_callback(query: CallbackQuery, state: FSMContext):
+    await query.answer()
+    await state.clear()
+    await state.set_state(Onboarding.language)
+    if query.message:
+        await query.message.answer(
+            "ویرایش پروفایل\nگام ۱ از ۳ | نام زبان برنامه‌نویسی مورد علاقه‌ات را بفرست.",
+            reply_markup=onboarding_keyboard("language"),
+        )

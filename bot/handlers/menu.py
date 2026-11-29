@@ -1,19 +1,52 @@
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
+
+from bot.ui.keyboards import HELP_BUTTON, main_menu_keyboard
 
 router = Router()
+fallback_router = Router(name="fallback")
 
-@router.message(Command("menu"))
+HELP_TEXT = (
+    "<b>راهنمای Dev Mentor</b>\n\n"
+    "🎯 چالش روز: دریافت تمرین متناسب با پروفایل\n"
+    "📨 ارسال راه‌حل: بررسی و ثبت تمرین امروز\n"
+    "📈 پیشرفت: مرور تلاش‌ها و تداوم\n"
+    "👤 پروفایل: دیدن یا ویرایش مشخصات\n"
+    "🧠 راهنمای برنامه‌نویسی: دریافت پیشنهاد شخصی\n"
+    "🔎 توضیح مخزن: ارسال لینک عمومی GitHub\n"
+    "🛠 دستیار دیباگ: تحلیل کد برای کاربران مجاز\n\n"
+    "همچنین می‌توانی از فرمان‌های /daily_challenge، /challenge_done، /my_attempts، "
+    "/profile، /advice، /explain_github و /debug استفاده کنی."
+)
+
+
+@router.message(Command("menu", "help"))
+@router.message(F.text == HELP_BUTTON)
 async def menu_handler(message: Message):
     await message.answer(
-        "📌 **منوی ربات Dev Mentor**\n\n"
-        "▶️ `/start` — شروع و ثبت‌نام در ربات\n"
-        "🔥 `/daily_challenge` — دریافت چالش برنامه‌نویسی امروز\n"
-        "✅ `/challenge_done` — ثبت انجام چالش امروز\n"
-        "📚 `/my_attempts` — مشاهده تلاش‌ها و استریک‌ها\n"
-        "🧠 `/advice` — دریافت راهنمایی و منتورینگ\n"
-        "👤 `/profile` — مشاهده یا ویرایش پروفایل\n\n"
-        "🔗 `/explain_github` — ارسال لینک GitHub برای توضیح پروژه\n\n"
-        "💡 نکته: هر روز با انجام چالش، استریک خودت رو حفظ کن 🚀"
+        HELP_TEXT,
+        parse_mode="HTML",
+        reply_markup=main_menu_keyboard(),
     )
+
+
+@router.callback_query(F.data == "nav:menu")
+async def menu_callback(query: CallbackQuery):
+    await query.answer()
+    if query.message:
+        await query.message.answer(
+            "منوی اصلی\n\nیک بخش را برای ادامه انتخاب کن.",
+            reply_markup=main_menu_keyboard(),
+        )
+
+
+@fallback_router.message()
+async def unsupported_message(message: Message):
+    text = "این پیام یا فرمان را نشناختم. از منو یک بخش را انتخاب کن یا /help را بزن."
+    await message.answer(text, reply_markup=main_menu_keyboard())
+
+
+@fallback_router.callback_query()
+async def unsupported_callback(query: CallbackQuery):
+    await query.answer("این گزینه دیگر در دسترس نیست. از منوی اصلی ادامه بده.", show_alert=True)

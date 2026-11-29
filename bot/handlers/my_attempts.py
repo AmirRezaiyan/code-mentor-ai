@@ -1,39 +1,67 @@
 import logging
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 from asgiref.sync import sync_to_async
 
 from bot.models import BotUser
 from bot.services.challenge_service import get_last_attempts, compute_streak_for_user
+from bot.ui.keyboards import PROGRESS_BUTTON, main_menu_keyboard
+from bot.ui.messages import format_attempts
 
 logger = logging.getLogger(__name__)
 router = Router()
 
 
+async def _show_progress(message: Message, user_id: int):
+    try:
+        status = await message.answer("⏳ پیشرفتت را بارگذاری می‌کنم…")
+    except Exception:
+        logger.exception("Could not send progress status user_id=%s", user_id)
+        status = None
+    try:
+        user = await sync_to_async(lambda: BotUser.objects.filter(telegram_id=user_id).first())()
+        if not user:
+            text = "برای شروع ثبت پیشرفت، /start را بزن و پروفایلت را کامل کن."
+            markup = main_menu_keyboard()
+        else:
+            attempts = await get_last_attempts(user.telegram_id, limit=10)
+            streak = await compute_streak_for_user(user.telegram_id) or 0
+            text = format_attempts(attempts or [], streak)
+            markup = main_menu_keyboard()
+        if status:
+            try:
+                await status.edit_text(text, parse_mode="HTML")
+                return
+            except Exception:
+                logger.exception("Could not update progress status user_id=%s", user_id)
+        await message.answer(text, parse_mode="HTML", reply_markup=markup)
+    except Exception:
+        logger.exception("Could not load progress for user_id=%s", user_id)
+        text = "فعلاً نتوانستم پیشرفتت را بارگذاری کنم. کمی بعد دوباره تلاش کن."
+        if status:
+            try:
+                await status.edit_text(text)
+                return
+            except Exception:
+                logger.exception("Could not update progress failure status user_id=%s", user_id)
+        await message.answer(text, reply_markup=main_menu_keyboard())
+
+
 @router.message(Command("my_attempts"))
+@router.message(F.text == PROGRESS_BUTTON)
 async def my_attempts_handler(message: Message):
-    """
-    Show recent challenge attempts for the user and current streak.
-    """
-    user = await sync_to_async(lambda: BotUser.objects.filter(telegram_id=message.from_user.id).first())()
-    if not user:
-        await message.answer("⚠️ ابتدا با /start ثبت‌نام کن تا تلاش‌هایت ذخیره شود.")
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("شناسهٔ کاربری در دسترس نیست. لطفاً دوباره تلاش کن.")
         return
+    await _show_progress(message, user_id)
 
-    attempts = await get_last_attempts(user.telegram_id, limit=10)
-    if not attempts:
-        await message.answer("📭 هنوز تلاشی ثبت نکردی. با /daily_challenge یک چالش بگیر و بعد از انجام /challenge_done بزن.")
+
+@router.callback_query(F.data == "nav:progress")
+async def progress_callback(query: CallbackQuery):
+    await query.answer()
+    user_id = getattr(getattr(query, "from_user", None), "id", None)
+    if user_id is None or query.message is None:
         return
-
-    lines = []
-    for a in attempts:
-        date = a.get("date")
-        date_str = date.isoformat() if hasattr(date, "isoformat") else str(date)
-        key = a.get("challenge_key") or "generic"
-        lines.append(f"• {date_str} — {key}")
-
-    streak = await compute_streak_for_user(user.telegram_id) or 0
-
-    text = "📚 آخرین تلاش‌های تو:\n\n" + "\n".join(lines) + f"\n\n🔥 سلسله روزهای پیاپی: {streak}"
-    await message.answer(text)
+    await _show_progress(query.message, user_id)

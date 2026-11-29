@@ -5,9 +5,12 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
+import logging
 
 from bot.states import Onboarding
 from bot.models import BotUser
+from bot.ui.keyboards import main_menu_keyboard, onboarding_keyboard
+from bot.ui.messages import format_profile
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -39,68 +42,70 @@ def get_or_create_user_safe(from_user):
 
 @router.message(CommandStart())
 async def start_handler(message: Message, state: FSMContext):
-    """
-    Smart behavior /start:
-    - If user is newly created -> start onboarding
-    - If user already exists and profile is incomplete -> continue/start onboarding
-    - If user already exists and profile is complete -> welcome back (no state change)
-    """
-    user, created = await get_or_create_user_safe(message.from_user)
-    logger.info("start called by %s created=%s", message.from_user.id, created)
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("شناسهٔ کاربری در دسترس نیست. لطفاً دوباره /start را بزن.")
+        return
 
-    def profile_complete(u: BotUser) -> bool:
-        return bool(u.primary_language and u.experience_level and u.goal)
+    try:
+        user, created = await get_or_create_user_safe(message.from_user)
+    except Exception:
+        logger.exception("Could not load or create profile for user_id=%s", user_id)
+        await message.answer("فعلاً نتوانستم پروفایلت را بارگذاری کنم. چند لحظهٔ دیگر دوباره /start را بزن.")
+        return
+    logger.info("start called by user_id=%s created=%s", user_id, created)
 
-    if created:
+    missing_step = None
+    if not user.primary_language:
+        missing_step = "language"
+    elif not user.experience_level:
+        missing_step = "experience"
+    elif not user.goal:
+        missing_step = "goal"
+
+    if missing_step:
         await state.clear()
-        await state.set_state(Onboarding.language)
+        await state.set_state(getattr(Onboarding, missing_step))
+        if missing_step == "language":
+            step_prompt = (
+                "گام ۱ از ۳ | زبان برنامه‌نویسی\n"
+                "با چه زبانی بیشتر کدنویسی می‌کنی؟ نام زبان را بفرست؛ مثلاً Python یا Go."
+            )
+        elif missing_step == "experience":
+            step_prompt = "گام ۲ از ۳ | سطح تجربه\nسطح مناسب خودت را انتخاب کن."
+        else:
+            step_prompt = "گام ۳ از ۳ | هدف یادگیری\nدوست داری با برنامه‌نویسی به چه هدفی برسی؟"
+        welcome = "👋 به Dev Mentor خوش آمدی!\nتمرین روزانه، بازبینی راه‌حل و راهنمایی متناسب با هدفت را اینجا دنبال کن.\n\n"
+        continuation = "پروفایلت هنوز کامل نیست؛ از همان‌جا ادامه می‌دهیم.\n\n" if not created else "برای شخصی‌سازی تجربه، پروفایلت را در سه گام تکمیل کنیم.\n\n"
         await message.answer(
-            "👋 خوش اومدی!\n"
-            "اول یک مورد بگو: با چه زبانی بیشتر کدنویسی می‌کنی؟\n"
-            "مثال: Python، JavaScript، Go\n\n"
-            "اگر آماده‌ای فقط اسم زبان رو بفرست."
+            welcome + continuation + step_prompt,
+            reply_markup=onboarding_keyboard(missing_step),
         )
         return
 
-    if not profile_complete(user):
-        if not user.primary_language:
-            await state.clear()
-            await state.set_state(Onboarding.language)
-            await message.answer(
-                "👋 خوش اومدی دوباره!\n"
-                "مشخصات پروفایلت کامل نیست — ابتدا زبان برنامه‌نویسی مورد علاقه‌ات رو بگو."
-            )
-            return
-        if not user.experience_level:
-            await state.clear()
-            await state.set_state(Onboarding.experience)
-            await message.answer(
-                "👋 خوش اومدی دوباره!\n"
-                "زبانت ثبت شده ✅\n"
-                "حالا لطفاً سطح تجربه‌ات رو بگو: `junior`, `mid`, یا `senior`."
-            )
-            return
-        if not user.goal:
-            await state.clear()
-            await state.set_state(Onboarding.goal)
-            await message.answer(
-                "👋 خوش اومدی دوباره!\n"
-                "عالی! فقط هدف اصلی‌ات از برنامه‌نویسی رو بفرست."
-            )
-            return
-
+    await state.clear()
     await message.answer(
-        "👋 خوش اومدی دوباره! پروفایل شما قبلاً ثبت شده ✅\n"
-        "برای دیدن پروفایل /profile و برای دریافت توصیه /advice رو بزن."
+        f"👋 خوش برگشتی!\n\n{format_profile(user)}\n\nاز منو یکی از بخش‌ها را انتخاب کن.",
+        parse_mode="HTML",
+        reply_markup=main_menu_keyboard(),
     )
 
 
 @router.message(Command("restart_onboarding"))
 async def restart_onboarding(message: Message, state: FSMContext):
-    user, _ = await get_or_create_user_safe(message.from_user)
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("شناسهٔ کاربری در دسترس نیست. لطفاً دوباره تلاش کن.")
+        return
+    try:
+        await get_or_create_user_safe(message.from_user)
+    except Exception:
+        logger.exception("Could not restart onboarding for user_id=%s", user_id)
+        await message.answer("فعلاً نتوانستم ثبت‌نام را شروع کنم. چند لحظهٔ دیگر دوباره تلاش کن.")
+        return
     await state.clear()
     await state.set_state(Onboarding.language)
     await message.answer(
-        "🔁 Onboarding از اول شروع شد.\n"
-        "لطفاً زبان برنامه‌نویسی مورد علاقه‌ات را وارد کن."
+        "ثبت پروفایل از ابتدا شروع شد.\nگام ۱ از ۳ | نام زبان برنامه‌نویسی مورد علاقه‌ات را بفرست.",
+        reply_markup=onboarding_keyboard("language"),
     )
