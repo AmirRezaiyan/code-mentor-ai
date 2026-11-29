@@ -315,52 +315,71 @@ Stores code review results.
 
 📂 Project Structure
 
+```text
 code-mentor-ai/
-│
-├── bot/
-│   ├── ai/
-│   │   ├── base.py
-│   │   ├── providers.py
-│   │   └── gemini.py
-│   │
-│   ├── handlers/
-│   │   ├── start.py
-│   │   ├── onboarding.py
-│   │   ├── daily_challenge.py
-│   │   ├── challenge_done.py
-│   │   ├── submission.py
-│   │   ├── my_attempts.py
-│   │   ├── profile.py
-│   │   ├── advice.py
-│   │   ├── github_explain.py
-│   │   ├── menu.py
-│   │   └── debug.py
-│   │
-│   ├── services/
-│   │   ├── challenge_service.py
-│   │   ├── code_review_service.py
-│   │   ├── advice_service.py
-│   │   ├── github_explain_service.py
-│   │   ├── gemini_client.py
-│   │   └── ai_code_review_prompt.py
-│   │
-│   ├── management/
-│   ├── migrations/
-│   ├── utils/
-│   ├── models.py
-│   ├── states.py
-│   ├── bot.py
-│   └── admin.py
-│
-├── config/
-│   ├── settings.py
-│   ├── urls.py
-│   ├── asgi.py
-│   └── wsgi.py
-│
-├── manage.py
-├── .gitignore
-└── README.md
+|-- bot/
+|   |-- ai/
+|   |   |-- base.py
+|   |   |-- gemini.py
+|   |   `-- providers.py
+|   |-- handlers/
+|   |   |-- advice.py
+|   |   |-- challenge_done.py
+|   |   |-- daily_challenge.py
+|   |   |-- debug.py
+|   |   |-- github_explain.py
+|   |   |-- menu.py
+|   |   |-- my_attempts.py
+|   |   |-- onboarding.py
+|   |   |-- profile.py
+|   |   |-- start.py
+|   |   `-- submission.py
+|   |-- management/
+|   |   `-- commands/
+|   |       `-- runbot.py
+|   |-- migrations/
+|   |-- services/
+|   |   |-- advice_data.py
+|   |   |-- advice_service.py
+|   |   |-- ai_code_review_prompt.py
+|   |   |-- challenge_service.py
+|   |   |-- code_review_service.py
+|   |   |-- debug_service.py
+|   |   |-- gemini_client.py
+|   |   `-- github_explain_service.py
+|   |-- utils/
+|   |   |-- formatters.py
+|   |   |-- security.py
+|   |   `-- telegram_commands.py
+|   |-- admin.py
+|   |-- apps.py
+|   |-- bot.py
+|   |-- models.py
+|   |-- states.py
+|   |-- tests.py
+|   `-- views.py
+|-- config/
+|   |-- asgi.py
+|   |-- settings.py
+|   |-- urls.py
+|   `-- wsgi.py
+|-- tests/
+|   |-- integration/
+|   |   `-- test_submission_concurrency.py
+|   |-- unit/
+|   |   |-- test_debug_handler.py
+|   |   |-- test_github_explain_handler.py
+|   |   |-- test_github_explain_service.py
+|   |   |-- test_settings.py
+|   |   `-- test_submission_handler.py
+|   |-- support.py
+|   `-- test_security_utils.py
+|-- .env.example
+|-- .gitignore
+|-- manage.py
+|-- README.md
+`-- requirements.txt
+```
 
 ---
 
