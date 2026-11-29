@@ -187,7 +187,7 @@ Command| Description
 
 Prerequisites
 
-- Python
+- Python 3.13
 - A Telegram bot token from "@BotFather" (https://t.me/BotFather)
 - A Google Gemini API key if you want to use AI-powered features
 
@@ -210,11 +210,9 @@ source .venv/bin/activate
 
 3. Install Dependencies
 
-Install the required packages:
+Install the project's pinned runtime dependencies:
 
-pip install Django aiogram google-genai python-dotenv
-
-«A pinned dependency file should be added to the repository to make installation reproducible.»
+python -m pip install -r requirements.txt
 
 4. Configure Environment Variables
 
