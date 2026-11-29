@@ -203,7 +203,11 @@ async def explain_github_repo(url: str) -> str:
         "6) Suggestions to improve or extend.\n"
     )
 
-    result = await call_gemini(prompt)
+    try:
+        result = await call_gemini(prompt)
+    except Exception as exc:
+        logger.exception("Gemini failed to explain repository %s/%s: %s", owner, repo, exc)
+        result = ""
 
     if not result:
         return _local_summarize(owner, repo, description, readme, top, picks)

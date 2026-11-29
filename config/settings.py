@@ -24,7 +24,24 @@ def _env_bool(name: str, default: bool = False) -> bool:
     value = os.getenv(name)
     if value is None:
         return default
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean value (true/false, yes/no, on/off, or 1/0).")
+
+
+def _env_integer(name: str, default: int, *, allow_zero: bool = False) -> int:
+    raw_value = os.getenv(name, str(default))
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer.") from exc
+    if value < 0 or (value == 0 and not allow_zero):
+        requirement = "non-negative" if allow_zero else "greater than zero"
+        raise ValueError(f"{name} must be {requirement}.")
+    return value
 
 
 DEBUG = _env_bool("DEBUG", default=False)
@@ -39,13 +56,14 @@ ALLOWED_HOSTS = [
     for host in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
     if host.strip()
 ]
-DEBUG_ALLOWED_IDS = parse_integer_ids(os.getenv("DEBUG_ALLOWED_IDS", "571475508"))
+DEBUG_ALLOWED_IDS = parse_integer_ids(os.getenv("DEBUG_ALLOWED_IDS", ""))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 AI_PROVIDER_ORDER = [item.strip().lower() for item in os.getenv("AI_PROVIDER_ORDER", "gemini").split(",") if item.strip()]
-AI_RATE_LIMIT_PER_MINUTE = int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "30"))
-AI_REQUEST_TIMEOUT = int(os.getenv("AI_REQUEST_TIMEOUT", "12"))
-AI_RETRY_MAX = int(os.getenv("AI_RETRY_MAX", "2"))
-GITHUB_EXPLAIN_COOLDOWN_SECONDS = int(os.getenv("GITHUB_EXPLAIN_COOLDOWN_SECONDS", "30"))
+AI_RATE_LIMIT_PER_MINUTE = _env_integer("AI_RATE_LIMIT_PER_MINUTE", 30)
+AI_REQUEST_TIMEOUT = _env_integer("AI_REQUEST_TIMEOUT", 12)
+AI_RETRY_MAX = _env_integer("AI_RETRY_MAX", 2, allow_zero=True)
+GITHUB_EXPLAIN_COOLDOWN_SECONDS = _env_integer("GITHUB_EXPLAIN_COOLDOWN_SECONDS", 30)
+SUBMISSION_CLAIM_TIMEOUT_SECONDS = _env_integer("SUBMISSION_CLAIM_TIMEOUT_SECONDS", 300)
 
 
 # Application definition

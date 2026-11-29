@@ -41,7 +41,12 @@ async def explain_github_command(message: Message):
         return
     repo_url = m.group(0)
     await message.answer("در حال بررسی مخزن... صبور باشید، ممکن است چند ثانیه طول بکشد.")
-    result = await explain_github_repo(repo_url)
+    try:
+        result = await explain_github_repo(repo_url)
+    except Exception as exc:
+        logger.exception("Error explaining repo: %s", exc)
+        await message.answer("خطا در تحلیل مخزن. لطفاً دوباره تلاش کنید.")
+        return
     await message.answer(result)
 
 
