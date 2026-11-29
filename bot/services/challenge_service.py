@@ -21,6 +21,10 @@ _provider_manager = ProviderManager()
 SUBMISSION_CLAIM_DB_RETRIES = 5
 
 
+class DailyChallengeUnavailable(Exception):
+    """Raised when no usable daily challenge can be generated or saved."""
+
+
 def _build_challenge_prompt(user: BotUser, date_str: str | None = None, seed: str | None = None) -> str:
     """
     Build a prompt for the AI that includes:
@@ -66,13 +70,13 @@ def _save_daily_challenge_sync(user: BotUser, date, title: str, description: str
     obj = DailyChallenge.objects.filter(user=user, date=date).first()
     if obj:
         changed = False
-        if title and obj.title != title:
+        if title and not obj.title:
             obj.title = title
             changed = True
-        if description and obj.description != description:
+        if description and not obj.description:
             obj.description = description
             changed = True
-        if hint and obj.hint != hint:
+        if hint and not obj.hint:
             obj.hint = hint
             changed = True
         if not obj.challenge_key and obj.title:
@@ -120,7 +124,11 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
     - else call AI to generate JSON, parse and save, then return it
     """
     today = timezone.localdate()
-    existing = await _get_existing_daily_challenge_sync(user, today)
+    try:
+        existing = await _get_existing_daily_challenge_sync(user, today)
+    except Exception as exc:
+        logger.exception("Could not load daily challenge for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable from exc
     if existing:
         logger.debug("Found existing DailyChallenge for user=%s date=%s", user.telegram_id, today)
         return {
@@ -133,8 +141,15 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
 
     prompt = _build_challenge_prompt(user, date_str=today.isoformat(), seed=f"user-{getattr(user,'id',user.telegram_id)}")
     logger.info("Generating daily challenge for user=%s date=%s", getattr(user, "telegram_id", "<unknown>"), today)
-    raw = await _provider_manager.generate_with_fallback(prompt)
-    logger.debug("AI raw response for challenge (truncated): %s", (raw or "")[:1000])
+    try:
+        raw = await _provider_manager.generate_with_fallback(prompt)
+    except Exception as exc:
+        logger.exception("Daily challenge provider failed for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable from exc
+    raw = (raw or "").strip()
+    if not raw or raw.startswith("⚠️") or raw.startswith("متأسفانه در حال حاضر"):
+        logger.warning("Daily challenge provider returned no usable content for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable
 
     parsed = None
     if raw:
@@ -150,17 +165,27 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
                 logger.exception("Failed to parse AI response for challenge: %s", e)
                 parsed = None
 
-    if not parsed or not isinstance(parsed, dict):
-        title = (raw.splitlines()[0] or "Daily challenge")[:70] if raw else "Daily challenge"
-        description = raw.strip() if raw else ""
-        hint = ""
-        logger.warning("AI returned non-JSON for challenge; using fallback title=%s", title)
-    else:
-        title = parsed.get("title") or (raw.splitlines()[0] if raw else "Daily challenge")
-        description = parsed.get("description") or ""
-        hint = parsed.get("hint") or ""
+    if not isinstance(parsed, dict):
+        logger.warning("AI returned invalid challenge JSON for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable
 
-    obj = await _save_daily_challenge_sync(user, today, title, description, hint)
+    title = parsed.get("title")
+    description = parsed.get("description")
+    hint = parsed.get("hint", "")
+    if not isinstance(title, str) or not title.strip() or not isinstance(description, str) or not description.strip():
+        logger.warning("AI returned incomplete challenge fields for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable
+    if not isinstance(hint, str):
+        hint = ""
+    title = title.strip()[:400]
+    description = description.strip()[:8000]
+    hint = hint.strip()[:500]
+
+    try:
+        obj = await _save_daily_challenge_sync(user, today, title, description, hint)
+    except Exception as exc:
+        logger.exception("Could not save daily challenge for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable from exc
     logger.info("Saved DailyChallenge id=%s user=%s date=%s", getattr(obj, "id", "<nil>"), getattr(user, "telegram_id", "<unknown>"), getattr(obj, "date", "<nil>"))
     return {
         "title": obj.title,
@@ -412,7 +437,6 @@ async def verify_submission(user: BotUser, daily_challenge: DailyChallenge, subm
 
     logger.debug("verify_submission prompt length=%d for user=%s", len(prompt), getattr(user, "telegram_id", "<unknown>"))
     raw = await _provider_manager.generate_with_fallback(prompt)
-    logger.debug("verify_submission raw response (truncated): %s", (raw or "")[:1000])
 
     parsed = None
     if raw:
@@ -478,15 +502,18 @@ async def generate_challenge_from_profile(language: str, experience: str, goal: 
                 parsed = None
 
     if not parsed or not isinstance(parsed, dict):
-        title = (raw.splitlines()[0] or "Daily challenge")[:70] if raw else "Daily challenge"
-        description = raw.strip() if raw else ""
+        logger.warning("AI returned invalid profile challenge JSON")
+        return None
+    title = parsed.get("title")
+    description = parsed.get("description")
+    hint = parsed.get("hint", "")
+    if not isinstance(title, str) or not title.strip() or not isinstance(description, str) or not description.strip():
+        return None
+    if not isinstance(hint, str):
         hint = ""
-    else:
-        title = parsed.get("title") or (raw.splitlines()[0] if raw else "Daily challenge")
-        description = parsed.get("description") or ""
-        hint = parsed.get("hint") or ""
 
-    return {"title": title, "description": description, "hint": hint, "challenge_key": slugify(title)[:120] if title else None}
+    title = title.strip()[:400]
+    return {"title": title, "description": description.strip()[:8000], "hint": hint.strip()[:500], "challenge_key": slugify(title)[:120] if title else None}
 
 
 async def get_daily_challenge_compat(*args, **kwargs) -> Optional[Dict[str, Any]]:

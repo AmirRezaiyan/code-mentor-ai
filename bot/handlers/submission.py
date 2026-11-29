@@ -11,21 +11,18 @@ from django.utils import timezone
 from bot.services.code_review_service import review_code_structured
 from bot.states import ChallengeSubmission
 from bot.models import BotUser, DailyChallenge, ChallengeAttempt
-from bot.utils.security import is_payload_too_large
+from bot.utils.security import ALLOWED_SUBMISSION_EXTENSIONS, is_payload_too_large
 from bot.services.challenge_service import (
     acquire_submission_claim,
     finalize_submission,
     release_submission_claim,
     verify_submission,
 )
+from bot.ui.keyboards import CANCEL_BUTTON, main_menu_keyboard
+from bot.ui.messages import format_submission_feedback
 
 router = Router()
 logger = logging.getLogger(__name__)
-ALLOWED_SUBMISSION_EXTENSIONS = {
-    ".c", ".cpp", ".cs", ".css", ".go", ".html", ".java", ".js", ".json",
-    ".kt", ".md", ".php", ".py", ".rb", ".rs", ".sh", ".sql", ".swift",
-    ".ts", ".txt",
-}
 
 async def _read_document_text(message: Message) -> str | None:
     if not message.document:
@@ -53,19 +50,38 @@ async def _read_document_text(message: Message) -> str | None:
         return None
 
 @router.message(StateFilter(ChallengeSubmission.awaiting_submission), Command("cancel"))
+@router.message(StateFilter(ChallengeSubmission.awaiting_submission), F.text == CANCEL_BUTTON)
 async def cancel_submission(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer("عملیات ارسال چالش لغو شد.")
+    await message.answer("ارسال راه‌حل لغو شد.", reply_markup=main_menu_keyboard())
 
 
-@router.message(StateFilter(ChallengeSubmission.awaiting_submission), F.text | F.document)
+@router.message(StateFilter(ChallengeSubmission.awaiting_submission), Command("menu", "help"))
+async def leave_submission_for_menu(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("ارسال راه‌حل لغو شد. اگر بعداً خواستی ادامه بدهی، /challenge_done را بزن.", reply_markup=main_menu_keyboard())
+
+
+@router.message(StateFilter(ChallengeSubmission.awaiting_submission), (F.text & ~F.text.startswith("/")) | F.document)
 async def handle_submission(message: Message, state: FSMContext):
     data = await state.get_data()
     challenge_key = data.get("challenge_key")
+    progress_message = None
+
+    async def update_progress(text: str, *, parse_mode: str | None = None):
+        if progress_message:
+            try:
+                kwargs = {"parse_mode": parse_mode} if parse_mode else {}
+                await progress_message.edit_text(text, **kwargs)
+                return
+            except Exception:
+                logger.exception("Could not update submission progress message")
+        kwargs = {"parse_mode": parse_mode} if parse_mode else {}
+        await message.answer(text, **kwargs)
 
     async def answer_and_clear(text: str):
         try:
-            await message.answer(text)
+            await update_progress(text)
         finally:
             await state.clear()
 
@@ -78,7 +94,7 @@ async def handle_submission(message: Message, state: FSMContext):
         filename = getattr(message.document, "file_name", None) or ""
         extension = os.path.splitext(filename)[1].lower()
         if extension not in ALLOWED_SUBMISSION_EXTENSIONS:
-            await answer_and_clear("❌ نوع فایل پشتیبانی نمی‌شود. لطفاً فایل متنی یا کد با پسوند مجاز ارسال کنید.")
+            await answer_and_clear("نوع فایل پشتیبانی نمی‌شود. فایل متنی یا کد با پسوند مجاز بفرست، یا /challenge_done را دوباره اجرا کن.")
             return
 
     try:
@@ -148,12 +164,14 @@ async def handle_submission(message: Message, state: FSMContext):
             logger.exception("Failed to release daily submission reservation: %s", exc)
 
     try:
-        await message.answer("⏳ دارم کدت رو بررسی می‌کنم...")
+        progress_message = await message.answer(
+            "⏳ راه‌حل دریافت شد؛ در حال بررسی و ثبت نتیجه…\nبرای لغو، «لغو عملیات» را بزن.",
+        )
     except Exception as exc:
-        logger.exception("Failed to send submission progress message: %s", exc)
+        logger.exception("Failed to send submission progress message user_id=%s", user_id)
         await release_claim()
         await state.clear()
-        return
+        raise
 
     try:
         verdict = await verify_submission(user, dc, submission_text)
@@ -183,10 +201,10 @@ async def handle_submission(message: Message, state: FSMContext):
 
     if not ok:
         await release_claim()
-        await message.answer(
-            f"❌ کد ارسالی به نظر مرتبط یا کامل نیست.\n"
-            f"امتیاز مرتبط بودن: {score:.2f}\nدلیل: {reason}\n\n"
-            "اگر فکر می‌کنی درست فرستادی، دوباره ارسال کن یا با /daily_challenge چالش را ببین."
+        await update_progress(
+            f"کد ارسالی به نظر مرتبط یا کامل نیست.\n"
+            f"امتیاز تطبیق: {score:.2f}/1\nدلیل: {reason[:500]}\n\n"
+            "کدت را اصلاح و دوباره بفرست، یا /daily_challenge را برای دیدن متن چالش اجرا کن."
         )
         return
 
@@ -242,25 +260,20 @@ async def handle_submission(message: Message, state: FSMContext):
 
     try:
         feedback_obj, used_local = await review_code_structured(user.id, dc.challenge_key, submission_text, user_level=user.experience_level or "junior")
-        numeric_score = float(feedback_obj.score or 0.0)
-        feedback_score = f"{(numeric_score * 10):.1f}/10"
-        strengths = feedback_obj.strengths or "—"
-        weaknesses = feedback_obj.weaknesses or "—"
-        suggestions = feedback_obj.suggestions or "—"
-
-        fallback_note = ""
-        if used_local:
-            fallback_note = "\n\n⚠️ توجه: تولید بازخورد خودکار (AI) در دسترس نبود؛ بازخورد به‌صورت محلی تولید شد."
-
-        combined_reply = (
-            congrats_header +
-            f"🎯 نمره شما: {feedback_score}\n\n"
-            f"💪 نقاط قوت:\n{strengths}\n\n"
-            f"⚠️ نقاط ضعف:\n{weaknesses}\n\n"
-            f"💡 پیشنهاد برای بهبود:\n{suggestions}"
-            + fallback_note
+        await update_progress(
+            format_submission_feedback(feedback_obj, streak, used_local, score, reason),
+            parse_mode="HTML",
         )
-        await message.answer(combined_reply)
-    except Exception as exc:
-        logger.exception("review_code_structured failed: %s", exc)
-        await message.answer(congrats_header + "⚠️ متأسفانه تولید بازخورد AI فعلاً ممکن نیست — بعداً تلاش کنید.")
+    except Exception:
+        logger.exception("Structured feedback failed after completion user_id=%s", user_id)
+        await update_progress(
+            congrats_header + "⚠️ متأسفانه تولید بازخورد AI فعلاً ممکن نیست — بعداً تلاش کن."
+        )
+
+
+@router.message(StateFilter(ChallengeSubmission.awaiting_submission), ~F.text)
+async def reject_unsupported_submission(message: Message):
+    await message.answer(
+        "این نوع پیام قابل ارسال نیست. کد را به‌صورت متن یا فایل با پسوند مجاز بفرست، یا «لغو عملیات» را بزن.",
+        reply_markup=submission_keyboard(),
+    )

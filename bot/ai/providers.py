@@ -2,6 +2,7 @@ import os
 import asyncio
 import time
 import logging
+import json
 from typing import Optional, List
 
 from asgiref.sync import sync_to_async
@@ -96,6 +97,15 @@ class MockProvider(AIProvider):
         lang = lines[0] if len(lines) > 0 else "unknown"
         exp = lines[1] if len(lines) > 1 else "unknown"
         goal = lines[2] if len(lines) > 2 else "general"
+        if "daily challenge" in prompt.lower() and "strict json" in prompt.lower():
+            return json.dumps(
+                {
+                    "title": "شمارش واژه‌های یکتا",
+                    "description": f"تابعی در {lang} بنویس که یک متن دریافت کند و تعداد واژه‌های یکتای آن را برگرداند. فاصله‌ها و بزرگی یا کوچکی حروف را در نظر بگیر.",
+                    "hint": "متن را ابتدا به واژه‌ها تبدیل کن و نسخهٔ نرمال‌شدهٔ هر واژه را در یک مجموعه نگه دار.",
+                },
+                ensure_ascii=False,
+            )
         return f"Practice small projects in {lang}. Focus on real {goal} tasks. Improve tests."
 
 class ProviderManager:
