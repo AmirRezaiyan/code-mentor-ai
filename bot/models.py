@@ -1,6 +1,7 @@
 from django.db import models
 from django.utils import timezone
 from django.utils.text import slugify
+import uuid
 
 class BotUser(models.Model):
     telegram_id = models.BigIntegerField(unique=True)
@@ -46,6 +47,18 @@ class ChallengeAttempt(models.Model):
     
     
     
+class SubmissionClaim(models.Model):
+    user = models.ForeignKey(BotUser, on_delete=models.CASCADE)
+    date = models.DateField()
+    claim_token = models.UUIDField(default=uuid.uuid4, editable=False)
+    claimed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("user", "date"), name="unique_submission_claim_per_user_date"),
+        ]
+
+
 class DailyChallenge(models.Model):
     user = models.ForeignKey("bot.BotUser", on_delete=models.CASCADE, related_name="daily_challenges")
     challenge_key = models.CharField(max_length=255, null=True, blank=True, db_index=True)

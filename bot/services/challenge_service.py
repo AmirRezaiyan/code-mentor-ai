@@ -1,19 +1,24 @@
 import json
 import textwrap
 import logging
+import time
 from datetime import timedelta
 from typing import Optional, List, Dict, Any
-from django.db import IntegrityError, transaction
+import uuid
+from django.conf import settings
+from django.db import IntegrityError, OperationalError, transaction
+from django.db.models import F
 
 from django.utils import timezone
 from django.utils.text import slugify
 from asgiref.sync import sync_to_async
 
 from bot.ai.providers import ProviderManager
-from bot.models import DailyChallenge, ChallengeAttempt, BotUser
+from bot.models import DailyChallenge, ChallengeAttempt, BotUser, SubmissionClaim
 
 logger = logging.getLogger(__name__)
 _provider_manager = ProviderManager()  
+SUBMISSION_CLAIM_DB_RETRIES = 5
 
 
 def _build_challenge_prompt(user: BotUser, date_str: str | None = None, seed: str | None = None) -> str:
@@ -183,6 +188,7 @@ def _compute_streak_sync(user: BotUser, upto_date) -> int:
     return streak
 
 
+@transaction.atomic
 def record_challenge_done_and_compute_streak(telegram_id: int, challenge_key: Optional[str] = None) -> Dict[str, Any]:
     try:
         user = BotUser.objects.get(telegram_id=telegram_id)
@@ -209,6 +215,152 @@ def record_challenge_done_and_compute_streak(telegram_id: int, challenge_key: Op
 
     streak = _compute_streak_sync(user, upto_date=today)
     return {"created": True, "streak": streak}
+
+
+def acquire_submission_claim(user: BotUser, submission_date) -> uuid.UUID | None:
+    """Atomically reserve a user's daily submission before invoking expensive AI."""
+    token = uuid.uuid4()
+    timeout = timedelta(seconds=settings.SUBMISSION_CLAIM_TIMEOUT_SECONDS)
+
+    for attempt in range(SUBMISSION_CLAIM_DB_RETRIES):
+        try:
+            with transaction.atomic():
+                SubmissionClaim.objects.create(
+                    user=user,
+                    date=submission_date,
+                    claim_token=token,
+                )
+            return token
+        except IntegrityError:
+            break
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            if attempt + 1 == SUBMISSION_CLAIM_DB_RETRIES:
+                return None
+            time.sleep(0.01 * (attempt + 1))
+
+    for attempt in range(SUBMISSION_CLAIM_DB_RETRIES):
+        try:
+            now = timezone.now()
+            with transaction.atomic():
+                reclaimed = SubmissionClaim.objects.filter(
+                    user=user,
+                    date=submission_date,
+                    claimed_at__lt=now - timeout,
+                ).update(claim_token=token, claimed_at=now)
+                claim_exists = SubmissionClaim.objects.filter(user=user, date=submission_date).exists()
+            if reclaimed:
+                return token
+            if claim_exists:
+                return None
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            if attempt + 1 == SUBMISSION_CLAIM_DB_RETRIES:
+                return None
+            time.sleep(0.01 * (attempt + 1))
+    return None
+
+
+def release_submission_claim(user_id: int, submission_date, token: uuid.UUID) -> None:
+    SubmissionClaim.objects.filter(
+        user_id=user_id,
+        date=submission_date,
+        claim_token=token,
+    ).delete()
+
+
+@transaction.atomic
+def _finalize_submission_atomic(
+    user_id: int,
+    submission_date,
+    claim_token: uuid.UUID,
+    challenge_key: Optional[str],
+) -> Dict[str, Any]:
+    """Record an attempt only while the caller still owns the unexpired claim."""
+    claim_filter = {
+        "user_id": user_id,
+        "date": submission_date,
+        "claim_token": claim_token,
+    }
+    cutoff = timezone.now() - timedelta(seconds=settings.SUBMISSION_CLAIM_TIMEOUT_SECONDS)
+
+    # This conditional write both verifies ownership and acquires the database
+    # write/row lock before reading or creating the attempt (SQLite included).
+    owned = SubmissionClaim.objects.filter(
+        **claim_filter,
+        claimed_at__gte=cutoff,
+    ).update(claim_token=F("claim_token"))
+    if not owned:
+        return {"error": "claim_lost"}
+
+    claim = SubmissionClaim.objects.select_for_update().get(**claim_filter)
+    challenge_exists = DailyChallenge.objects.filter(
+        user_id=user_id,
+        date=submission_date,
+        challenge_key=challenge_key,
+    ).exists()
+    if not challenge_exists:
+        claim.delete()
+        return {"error": "no_challenge"}
+
+    attempt = ChallengeAttempt.objects.select_for_update().filter(
+        user_id=user_id,
+        date=submission_date,
+    ).first()
+    if attempt:
+        claim.delete()
+        return {
+            "created": False,
+            "streak": _compute_streak_sync(attempt.user, upto_date=submission_date),
+        }
+
+    try:
+        with transaction.atomic():
+            attempt = ChallengeAttempt.objects.create(
+                user_id=user_id,
+                date=submission_date,
+                challenge_key=challenge_key,
+            )
+    except IntegrityError:
+        attempt = ChallengeAttempt.objects.select_for_update().filter(
+            user_id=user_id,
+            date=submission_date,
+        ).first()
+        if not attempt:
+            raise
+        claim.delete()
+        return {
+            "created": False,
+            "streak": _compute_streak_sync(attempt.user, upto_date=submission_date),
+        }
+
+    deleted, _ = SubmissionClaim.objects.filter(**claim_filter).delete()
+    if deleted != 1:
+        raise RuntimeError("Submission claim ownership changed during finalization.")
+    return {
+        "created": True,
+        "streak": _compute_streak_sync(attempt.user, upto_date=submission_date),
+    }
+
+
+def finalize_submission(
+    user_id: int,
+    submission_date,
+    claim_token: uuid.UUID,
+    challenge_key: Optional[str],
+) -> Dict[str, Any]:
+    for attempt in range(SUBMISSION_CLAIM_DB_RETRIES):
+        try:
+            return _finalize_submission_atomic(user_id, submission_date, claim_token, challenge_key)
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            if attempt + 1 == SUBMISSION_CLAIM_DB_RETRIES:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+    raise RuntimeError("Submission finalization retry loop exited unexpectedly.")
 
 
 def _get_last_attempts_sync(telegram_id: int, limit: int = 10) -> Optional[List[Dict[str, Any]]]:
