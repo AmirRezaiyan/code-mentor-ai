@@ -2,6 +2,8 @@ import html
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from bot.onboarding_data import INCOME_CLARIFICATIONS
+
 MAX_MESSAGE_LENGTH = 4096
 
 
@@ -48,6 +50,48 @@ def format_profile(user: Any) -> str:
         f"سطح تجربه: {escape_html(getattr(user, 'experience_level', None) or 'ثبت‌نشده', 100)}\n"
         f"هدف یادگیری: {escape_html(getattr(user, 'goal', None) or 'ثبت‌نشده', 600)}\n"
         f"نام کاربری: {escape_html(getattr(user, 'username', None) or 'ثبت‌نشده', 200)}"
+    )
+
+
+def format_onboarding_prompt(step: str, *, custom: bool = False, clarification: bool | str = False) -> str:
+    step_number = "۱" if step in {"language", "language_custom"} else "۲" if step == "experience" else "۳"
+    heading = f"<b>تنظیم پروفایل</b>\n\n<b>گام {step_number} از ۳</b>\n\n"
+    if step in {"language", "language_custom"}:
+        if custom:
+            body = "نام زبان برنامه‌نویسی دیگر را بنویس؛ مثلاً Rust، Julia یا Elixir."
+        else:
+            body = "زبان اصلی برنامه‌نویسی‌ات را انتخاب کن یا نامش را بنویس. اگر در فهرست نیست، «زبان دیگر» را بزن."
+        return heading + f"<b>زبان برنامه‌نویسی</b>\n{body}"
+    if step == "experience":
+        return (
+            heading
+            + "<b>سطح تجربه‌ات را انتخاب کن:</b>\n\n"
+            + "<b>Junior</b>\nیادگیری مبانی برنامه‌نویسی.\n\n"
+            + "<b>Mid</b>\nساخت مستقل برنامه‌ها و آشنایی با ابزارهای رایج.\n\n"
+            + "<b>Senior</b>\nتجربه در طراحی سیستم‌ها و حل مسائل پیچیده."
+        )
+    if clarification:
+        choices = "، ".join(label for label, _ in INCOME_CLARIFICATIONS)
+        question = (
+            "برای رسیدن به درآمد از برنامه‌نویسی، بیشتر روی کدام مسیر تمرکز داری؟\n"
+            if clarification == "income"
+            else "برای دقیق‌تر کردن هدفت، بیشتر روی کدام مسیر تمرکز داری؟\n"
+        )
+        return (
+            heading
+            + question
+            + f"می‌توانی یکی از این گزینه‌ها را انتخاب کنی: {escape_html(choices, 200)} یا مسیر خودت را بنویسی."
+        )
+    if custom:
+        return heading + "<b>هدف یادگیری</b>\nهدفت را با جزئیات دلخواهت بنویس."
+    return heading + "<b>هدف یادگیری</b>\nیک هدف را انتخاب کن یا «هدف شخصی» را بزن و هدفت را بنویس."
+
+
+def format_language_confirmation(language: str) -> str:
+    return (
+        "<b>زبان در فهرست نیست</b>\n\n"
+        f"آیا «{escape_html(language, 100)}» نام یک زبان برنامه‌نویسی است؟\n"
+        "با تأیید، همین نام در پروفایلت ذخیره می‌شود."
     )
 
 

@@ -2,6 +2,8 @@ from aiogram.fsm.state import StatesGroup, State
 
 class Onboarding(StatesGroup):
     language = State()        # زبان برنامه‌نویسی
+    language_custom = State() # نام زبان دلخواه
+    language_confirm = State() # تأیید زبان ناشناخته
     experience = State()      # سطح تجربه
     goal = State()            # هدف از یادگیری/پروژه
 

@@ -8,7 +8,7 @@ from asgiref.sync import sync_to_async
 from bot.models import BotUser
 from bot.states import Onboarding
 from bot.ui.keyboards import PROFILE_BUTTON, main_menu_keyboard, onboarding_keyboard, profile_keyboard
-from bot.ui.messages import format_profile
+from bot.ui.messages import format_onboarding_prompt, format_profile
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -46,10 +46,12 @@ async def profile_handler(message: Message):
 @router.callback_query(F.data == "profile:edit")
 async def edit_profile_callback(query: CallbackQuery, state: FSMContext):
     await query.answer()
+    if not query.message or not hasattr(query.message, "answer"):
+        return
     await state.clear()
     await state.set_state(Onboarding.language)
-    if query.message:
-        await query.message.answer(
-            "ویرایش پروفایل\nگام ۱ از ۳ | نام زبان برنامه‌نویسی مورد علاقه‌ات را بفرست.",
-            reply_markup=onboarding_keyboard("language"),
-        )
+    await query.message.answer(
+        "ویرایش پروفایل\n\n" + format_onboarding_prompt("language"),
+        parse_mode="HTML",
+        reply_markup=onboarding_keyboard("language"),
+    )

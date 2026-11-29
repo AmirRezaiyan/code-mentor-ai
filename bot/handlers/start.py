@@ -5,12 +5,11 @@ from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
-import logging
 
 from bot.states import Onboarding
 from bot.models import BotUser
 from bot.ui.keyboards import main_menu_keyboard, onboarding_keyboard
-from bot.ui.messages import format_profile
+from bot.ui.messages import format_onboarding_prompt, format_profile
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -55,30 +54,18 @@ async def start_handler(message: Message, state: FSMContext):
         return
     logger.info("start called by user_id=%s created=%s", user_id, created)
 
-    missing_step = None
-    if not user.primary_language:
-        missing_step = "language"
-    elif not user.experience_level:
-        missing_step = "experience"
-    elif not user.goal:
-        missing_step = "goal"
-
+    missing_step = next(
+        (step for step, field in (("language", "primary_language"), ("experience", "experience_level"), ("goal", "goal")) if not getattr(user, field)),
+        None,
+    )
     if missing_step:
         await state.clear()
         await state.set_state(getattr(Onboarding, missing_step))
-        if missing_step == "language":
-            step_prompt = (
-                "گام ۱ از ۳ | زبان برنامه‌نویسی\n"
-                "با چه زبانی بیشتر کدنویسی می‌کنی؟ نام زبان را بفرست؛ مثلاً Python یا Go."
-            )
-        elif missing_step == "experience":
-            step_prompt = "گام ۲ از ۳ | سطح تجربه\nسطح مناسب خودت را انتخاب کن."
-        else:
-            step_prompt = "گام ۳ از ۳ | هدف یادگیری\nدوست داری با برنامه‌نویسی به چه هدفی برسی؟"
         welcome = "👋 به Dev Mentor خوش آمدی!\nتمرین روزانه، بازبینی راه‌حل و راهنمایی متناسب با هدفت را اینجا دنبال کن.\n\n"
         continuation = "پروفایلت هنوز کامل نیست؛ از همان‌جا ادامه می‌دهیم.\n\n" if not created else "برای شخصی‌سازی تجربه، پروفایلت را در سه گام تکمیل کنیم.\n\n"
         await message.answer(
-            welcome + continuation + step_prompt,
+            welcome + continuation + format_onboarding_prompt(missing_step),
+            parse_mode="HTML",
             reply_markup=onboarding_keyboard(missing_step),
         )
         return
@@ -98,14 +85,26 @@ async def restart_onboarding(message: Message, state: FSMContext):
         await message.answer("شناسهٔ کاربری در دسترس نیست. لطفاً دوباره تلاش کن.")
         return
     try:
-        await get_or_create_user_safe(message.from_user)
+        user, _ = await get_or_create_user_safe(message.from_user)
     except Exception:
         logger.exception("Could not restart onboarding for user_id=%s", user_id)
         await message.answer("فعلاً نتوانستم ثبت‌نام را شروع کنم. چند لحظهٔ دیگر دوباره تلاش کن.")
         return
+    missing_step = next(
+        (step for step, field in (("language", "primary_language"), ("experience", "experience_level"), ("goal", "goal")) if not getattr(user, field)),
+        None,
+    )
     await state.clear()
-    await state.set_state(Onboarding.language)
+    if missing_step is None:
+        await message.answer(
+            "پروفایلت کامل است. برای تغییر اطلاعات، از بخش پروفایل استفاده کن.\n\n" + format_profile(user),
+            parse_mode="HTML",
+            reply_markup=main_menu_keyboard(),
+        )
+        return
+    await state.set_state(getattr(Onboarding, missing_step))
     await message.answer(
-        "ثبت پروفایل از ابتدا شروع شد.\nگام ۱ از ۳ | نام زبان برنامه‌نویسی مورد علاقه‌ات را بفرست.",
-        reply_markup=onboarding_keyboard("language"),
+        "ثبت پروفایل ادامه پیدا می‌کند.\n\n" + format_onboarding_prompt(missing_step),
+        parse_mode="HTML",
+        reply_markup=onboarding_keyboard(missing_step),
     )

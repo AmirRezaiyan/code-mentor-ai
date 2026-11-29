@@ -3,6 +3,9 @@ from types import SimpleNamespace
 
 from bot.ui.keyboards import (
     challenge_keyboard,
+    experience_keyboard,
+    goal_clarification_keyboard,
+    goal_retry_keyboard,
     main_menu_keyboard,
     onboarding_keyboard,
     retry_keyboard,
@@ -11,6 +14,8 @@ from bot.ui.messages import (
     MAX_MESSAGE_LENGTH,
     escape_html,
     format_challenge,
+    format_language_confirmation,
+    format_onboarding_prompt,
     format_profile,
 )
 
@@ -31,6 +36,46 @@ class UIComponentTests(unittest.TestCase):
 
         self.assertIn("بازگشت", labels)
         self.assertIn("لغو عملیات", labels)
+
+    def test_onboarding_keyboards_offer_language_goal_and_experience_choices(self):
+        languages = {button.text for row in onboarding_keyboard("language").keyboard for button in row}
+        goals = {button.text for row in onboarding_keyboard("goal").keyboard for button in row}
+        experience = {
+            button.callback_data
+            for row in experience_keyboard().inline_keyboard
+            for button in row
+        }
+        clarifications = {button.text for row in goal_clarification_keyboard().keyboard for button in row}
+        retries = {button.callback_data for row in goal_retry_keyboard().inline_keyboard for button in row}
+
+        self.assertIn("Python", languages)
+        self.assertIn("➕ زبان دیگر", languages)
+        self.assertIn("استخدام بک‌اند", goals)
+        self.assertIn("هدف شخصی", goals)
+        self.assertEqual(
+            {"onboarding:experience:junior", "onboarding:experience:mid", "onboarding:experience:senior", "onboarding:back", "onboarding:cancel"},
+            experience,
+        )
+        self.assertTrue({"فریلنسری", "استخدام", "ساخت محصول", "تقویت مهارت‌ها"}.issubset(clarifications))
+        self.assertIn("onboarding:goal:retry", retries)
+
+    def test_onboarding_and_profile_messages_use_html_and_escape_dynamic_values(self):
+        profile = format_profile(
+            SimpleNamespace(primary_language="<Python>", experience_level="mid", goal="<build & ship>", username="<@learner>")
+        )
+        prompts = [format_onboarding_prompt(step) for step in ("language", "experience", "goal")]
+
+        self.assertIn("<b>👤 پروفایل من</b>", profile)
+        self.assertIn("&lt;Python&gt;", profile)
+        self.assertIn("&lt;@learner&gt;", profile)
+        self.assertNotIn("<@learner>", profile)
+        self.assertTrue(all("<b>تنظیم پروفایل</b>" in prompt for prompt in prompts))
+        self.assertTrue(all("**" not in prompt for prompt in prompts))
+        self.assertNotIn("**", profile)
+
+        confirmation = format_language_confirmation("<Ballerina>")
+        self.assertIn("&lt;Ballerina&gt;", confirmation)
+        self.assertNotIn("<Ballerina>", confirmation)
 
     def test_contextual_keyboard_callbacks_have_matching_namespaces(self):
         callbacks = {
