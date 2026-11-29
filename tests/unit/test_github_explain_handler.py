@@ -17,6 +17,24 @@ class FakeMessage:
         self.answers.append(text)
 
 
+class FakeState:
+    def __init__(self, data):
+        self.data = data
+
+    async def get_data(self):
+        return self.data
+
+
+class FakeCallback:
+    def __init__(self, user_id=1, message=None):
+        self.from_user = SimpleNamespace(id=user_id)
+        self.message = message
+        self.answers = []
+
+    async def answer(self, text=None, **kwargs):
+        self.answers.append(text)
+
+
 class GitHubExplainHandlerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.limiter_patch = patch.object(github_explain, "_explain_limiter", UserRateLimiter(30))
@@ -30,7 +48,7 @@ class GitHubExplainHandlerTests(unittest.IsolatedAsyncioTestCase):
         message = FakeMessage(text="/explain_github https://github.com/acme/widget")
         await github_explain.explain_github_command(message)
         self.service.assert_awaited_once_with("https://github.com/acme/widget")
-        self.assertEqual(message.answers[-1], "project summary")
+        self.assertEqual(message.answers[-1], "<b>🔎 توضیح مخزن</b>\n\nproject summary")
 
     async def test_command_rejects_invalid_url_without_calling_service(self):
         message = FakeMessage(text="/explain_github https://example.com/acme/widget")
@@ -82,6 +100,30 @@ class GitHubExplainHandlerTests(unittest.IsolatedAsyncioTestCase):
         message = FakeMessage(user_id=9, text="https://github.com/acme/two")
         await github_explain.catch_github_url(message)
         self.assertTrue(any("خطا" in answer for answer in message.answers))
+
+    async def test_retry_callback_acknowledges_and_reuses_saved_url(self):
+        message = FakeMessage()
+        callback = FakeCallback(message=message)
+        retry = patch.object(github_explain, "_explain_repository", AsyncMock())
+        retry_mock = retry.start()
+        self.addCleanup(retry.stop)
+        state = FakeState({"repo_url": "https://github.com/acme/widget"})
+
+        await github_explain.retry_github_explanation(callback, state)
+
+        self.assertEqual(len(callback.answers), 1)
+        retry_mock.assert_awaited_once_with(message, 1, "https://github.com/acme/widget", state)
+
+    async def test_github_rate_limit_uses_requesting_user_not_bot_message(self):
+        message = FakeMessage(user_id=999, text="status message")
+        limiter = patch.object(github_explain._explain_limiter, "allow", return_value=True)
+        limiter_mock = limiter.start()
+        self.addCleanup(limiter.stop)
+        self.service.return_value = "project summary"
+
+        await github_explain._explain_repository(message, 42, "https://github.com/acme/widget")
+
+        limiter_mock.assert_called_once_with(42)
 
 
 if __name__ == "__main__":

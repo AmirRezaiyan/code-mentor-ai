@@ -116,6 +116,7 @@ async def review_code_structured(user_id: int, challenge_key: str, code_text: st
                 today = timezone.localdate()
                 challenge = DailyChallenge.objects.filter(user_id=user_id, date=today).first()
         except Exception:
+            logger.exception("Could not load challenge metadata for user_id=%s", user_id)
             challenge = None
         return {
             "title": getattr(challenge, "title", "(no title)"),
@@ -125,7 +126,6 @@ async def review_code_structured(user_id: int, challenge_key: str, code_text: st
     meta = await _get_challenge_meta()
     prompt = build_code_review_prompt(meta["title"], meta["description"], code_text, user_level or "junior")
     raw = await call_gemini(prompt)
-    logger.debug("Initial raw response from Gemini (head): %s", (raw or "")[:800])
 
     used_local = False
     feedback_data = None
@@ -143,7 +143,6 @@ async def review_code_structured(user_id: int, challenge_key: str, code_text: st
         if chosen:
             logger.info("Retrying Gemini with preferred_model=%s", chosen)
             raw2 = await call_gemini(prompt, preferred_model=chosen)
-            logger.debug("Retry raw head: %s", (raw2 or "")[:800])
             raw = raw2  
         else:
             logger.warning("No candidate model found in diagnostic.")
@@ -159,7 +158,7 @@ async def review_code_structured(user_id: int, challenge_key: str, code_text: st
                 feedback_data = None
 
     if not feedback_data:
-        logger.warning("Could not parse JSON from Gemini response. Raw: %s", (raw or "")[:2000])
+        logger.warning("Could not parse structured JSON from Gemini response; using local review")
         local = review_code_locally(code_text, user_level=user_level)
         feedback_data = {
             "score": local["score"],

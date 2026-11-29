@@ -64,7 +64,7 @@ class GitHubExplainServiceTests(unittest.IsolatedAsyncioTestCase):
         def blocking_fetch(owner, repo):
             started.set()
             release.wait(1)
-            return ({}, "main", "readme", [], [])
+            return ({"description": "fixture repository"}, "main", "readme", [], [])
 
         with patch.object(service, "_fetch_repo_context", side_effect=blocking_fetch), \
              patch.object(service, "call_gemini", new=AsyncMock(return_value="summary")):

@@ -12,6 +12,7 @@ async def set_bot_commands(bot: Bot):
         BotCommand(command="explain_github", description="ارسال لینک GitHub برای توضیح پروژه"),
         BotCommand(command="debug", description="حالت دیباگ کد — تحلیل و اصلاح کد ارسالی"),
         BotCommand(command="menu", description="نمایش منوی کامل دستورات"),
+        BotCommand(command="help", description="راهنمای استفاده و فرمان‌ها"),
     ]
 
     await bot.set_my_commands(commands)

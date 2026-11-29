@@ -66,6 +66,20 @@ class DebugHandlerTests(unittest.IsolatedAsyncioTestCase):
         query.answer.assert_awaited_once()
         query.message.edit_text.assert_not_awaited()
 
+    async def test_allowed_callback_without_original_message_is_acknowledged(self):
+        query = SimpleNamespace(
+            from_user=SimpleNamespace(id=101), data="debug:on", answer=AsyncMock(), message=None
+        )
+        lookup = patch.object(debug.BotUser.objects, "filter")
+        lookup_mock = lookup.start()
+        self.addCleanup(lookup.stop)
+        with patch.object(debug.settings, "DEBUG_ALLOWED_IDS", [101]):
+            await debug.debug_callback(query)
+
+        query.answer.assert_awaited_once()
+        self.assertTrue(query.answer.await_args.kwargs["show_alert"])
+        lookup_mock.assert_not_called()
+
     async def test_allowlisted_callback_updates_debug_mode(self):
         user = SimpleNamespace(telegram_id=101)
         query_set = Mock()

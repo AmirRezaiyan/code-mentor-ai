@@ -14,3 +14,7 @@ class DebugSubmission(StatesGroup):
 
 class CodeReviewSubmission(StatesGroup):
     awaiting_code: State = State()
+
+
+class GitHubExplanation(StatesGroup):
+    awaiting_url = State()

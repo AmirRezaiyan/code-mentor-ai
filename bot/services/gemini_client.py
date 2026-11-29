@@ -105,5 +105,4 @@ async def call_gemini(prompt: str, preferred_model: str | None = None) -> str:
             return f"⚠️ خطا در فراخوانی Gemini: {exc}"
 
     result = await sync_to_async(_sync_call, thread_sensitive=False)()
-    logger.debug("call_gemini result head: %s", (result or "")[:1000])
     return result

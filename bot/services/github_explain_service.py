@@ -178,6 +178,8 @@ async def explain_github_repo(url: str) -> str:
     meta, default_branch, readme, top, picks = await sync_to_async(
         _fetch_repo_context, thread_sensitive=False
     )(owner, repo)
+    if not meta:
+        return "مخزن عمومی در دسترس نیست یا GitHub موقتاً پاسخ نمی‌دهد. لینک را بررسی کن و کمی بعد دوباره تلاش کن."
     description = meta.get("description") or ""
 
     repository_data = {

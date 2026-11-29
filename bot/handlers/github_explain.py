@@ -1,13 +1,17 @@
 import logging
 import re
 
-from aiogram import Router
-from aiogram.types import Message
-from aiogram.filters import Command
+from aiogram import F, Router
+from aiogram.filters import Command, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
 from django.conf import settings
 
 from bot.services.github_explain_service import explain_github_repo
-from bot.utils.security import UserRateLimiter
+from bot.states import GitHubExplanation
+from bot.utils.security import UserRateLimiter, parse_github_repo_url
+from bot.ui.keyboards import CANCEL_BUTTON, GITHUB_BUTTON, cancel_keyboard, main_menu_keyboard, retry_keyboard
+from bot.ui.messages import format_result
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -17,54 +21,144 @@ GITHUB_RE = re.compile(r"https?://github\.com/[^\s]+/[^\s]+", re.I)
 _explain_limiter = UserRateLimiter(settings.GITHUB_EXPLAIN_COOLDOWN_SECONDS)
 
 
-def _allow_explain_request(message: Message) -> bool:
-    user_id = getattr(message.from_user, "id", None)
+def _allow_explain_request(user_id: int | None) -> bool:
     return user_id is not None and _explain_limiter.allow(user_id)
 
 
-@router.message(Command("explain_github"))
-async def explain_github_command(message: Message):
-    text = (message.text or "").strip()
+def _extract_repo_url(text: str) -> str | None:
+    text = (text or "").strip()
     if text.startswith("/"):
         parts = text.split(None, 1)
         text = parts[1] if len(parts) > 1 else ""
+    match = GITHUB_RE.search(text)
+    if not match:
+        return None
+    url = match.group(0).rstrip(".,;:!?)\"]}")
+    return url if _parse_github_repo(url) else None
 
-    if not text:
-        await message.answer("لطفاً لینک مخزن GitHub را بعد از فرمان ارسال کنید، یا خود لینک را بفرستید.")
+
+def _parse_github_repo(url: str) -> tuple[str, str] | None:
+    return parse_github_repo_url(url)
+
+
+async def _finish_explanation(message: Message, status, text: str, markup=None, *, html_message: bool = False):
+    kwargs = {"reply_markup": markup}
+    if html_message:
+        kwargs["parse_mode"] = "HTML"
+    if status:
+        try:
+            await status.edit_text(text, **kwargs)
+            return
+        except Exception:
+            logger.exception("Could not update GitHub explanation status")
+    await message.answer(text, **kwargs)
+
+
+async def _explain_repository(message: Message, user_id: int, repo_url: str, state: FSMContext | None = None):
+    if not _allow_explain_request(user_id):
+        await message.answer("برای حفظ دسترسی منصفانه، کمی صبر کن و دوباره درخواست بده.", reply_markup=main_menu_keyboard())
         return
-    m = GITHUB_RE.search(text)
-    if not m:
-        await message.answer("لطفاً یک لینک GitHub معتبر ارسال کنید (مثال: https://github.com/owner/repo).")
-        return
-    if not _allow_explain_request(message):
-        await message.answer("لطفاً کمی صبر کنید و سپس دوباره درخواست تحلیل مخزن بفرستید.")
-        return
-    repo_url = m.group(0)
-    await message.answer("در حال بررسی مخزن... صبور باشید، ممکن است چند ثانیه طول بکشد.")
+    if state:
+        try:
+            await state.set_state(GitHubExplanation.awaiting_url)
+            await state.update_data(repo_url=repo_url)
+        except Exception:
+            logger.exception("Could not save GitHub retry context user_id=%s", user_id)
+    try:
+        status = await message.answer("⏳ مخزن عمومی را بررسی می‌کنم…")
+    except Exception:
+        logger.exception("Could not send GitHub progress user_id=%s", user_id)
+        status = None
     try:
         result = await explain_github_repo(repo_url)
-    except Exception as exc:
-        logger.exception("Error explaining repo: %s", exc)
-        await message.answer("خطا در تحلیل مخزن. لطفاً دوباره تلاش کنید.")
+        if not isinstance(result, str) or not result.strip() or result.startswith("مخزن عمومی در دسترس نیست"):
+            raise RuntimeError("repository analysis returned no usable result")
+        if state:
+            await state.clear()
+        await _finish_explanation(
+            message,
+            status,
+            format_result("🔎 توضیح مخزن", result),
+            html_message=True,
+        )
+    except Exception:
+        logger.exception("Could not explain repository for user_id=%s", user_id)
+        await _finish_explanation(
+            message,
+            status,
+            "تحلیل مخزن با خطایی روبه‌رو شد. لینک را بررسی کن یا بعداً دوباره تلاش کن.",
+            retry_keyboard("github:retry"),
+        )
+
+
+@router.message(Command("explain_github"))
+@router.message(F.text == GITHUB_BUTTON)
+async def explain_github_command(message: Message, state: FSMContext | None = None):
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("برای ادامه، کمی صبر کن و سپس از یک حساب کاربری معتبر درخواست بده.")
         return
-    await message.answer(result)
+    repo_url = _extract_repo_url(message.text or "")
+    if not repo_url:
+        if state:
+            await state.set_state(GitHubExplanation.awaiting_url)
+        await message.answer(
+            "یک لینک معتبر از مخزن عمومی GitHub بفرست؛ نمونه: https://github.com/owner/repository\nبرای لغو، «لغو عملیات» را بزن.",
+            reply_markup=cancel_keyboard("لینک مخزن را بفرست"),
+        )
+        return
+    await _explain_repository(message, user_id, repo_url, state)
+
+
+@router.message(StateFilter(GitHubExplanation.awaiting_url), Command("cancel"))
+@router.message(StateFilter(GitHubExplanation.awaiting_url), Command("menu", "help"))
+@router.message(StateFilter(GitHubExplanation.awaiting_url), F.text == CANCEL_BUTTON)
+async def cancel_github_explanation(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("درخواست توضیح مخزن لغو شد.", reply_markup=main_menu_keyboard())
+
+
+@router.message(StateFilter(GitHubExplanation.awaiting_url), F.text & ~F.text.startswith("/"))
+async def receive_github_url(message: Message, state: FSMContext):
+    if (message.text or "").strip() == GITHUB_BUTTON:
+        await message.answer("لینک عمومی GitHub را بفرست یا «لغو عملیات» را انتخاب کن.")
+        return
+    repo_url = _extract_repo_url(message.text or "")
+    if not repo_url:
+        await message.answer("این لینک معتبر نیست. قالب درست: https://github.com/owner/repository")
+        return
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("برای ادامه، کمی صبر کن و سپس از یک حساب کاربری معتبر درخواست بده.")
+        return
+    await _explain_repository(message, user_id, repo_url, state)
+
+
+@router.message(StateFilter(GitHubExplanation.awaiting_url), ~F.text)
+async def reject_non_text_github_input(message: Message):
+    await message.answer("لطفاً لینک GitHub را به‌صورت متن بفرست یا «لغو عملیات» را بزن.", reply_markup=cancel_keyboard())
 
 
 @router.message(lambda m: bool(m.text) and GITHUB_RE.search(m.text))
 async def catch_github_url(message: Message):
-    text = message.text or ""
-    m = GITHUB_RE.search(text)
-    if not m:
+    repo_url = _extract_repo_url(message.text or "")
+    if not repo_url:
         return
-    if not _allow_explain_request(message):
-        await message.answer("لطفاً کمی صبر کنید و سپس دوباره درخواست تحلیل مخزن بفرستید.")
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is None:
+        await message.answer("برای تحلیل مخزن، کمی صبر کن و سپس از یک حساب کاربری معتبر درخواست بده.")
         return
-    repo_url = m.group(0)
-    await message.answer("در حال بررسی مخزن... صبور باشید، ممکن است چند ثانیه طول بکشد.")
-    try:
-        result = await explain_github_repo(repo_url)
-    except Exception as exc:
-        logger.exception("Error explaining repo: %s", exc)
-        await message.answer("خطا در تحلیل مخزن. لطفاً دوباره تلاش کنید.")
+    await _explain_repository(message, user_id, repo_url)
+
+
+@router.callback_query(F.data == "github:retry")
+async def retry_github_explanation(query: CallbackQuery, state: FSMContext):
+    await query.answer("در حال تلاش دوباره…")
+    data = await state.get_data()
+    repo_url = data.get("repo_url")
+    user_id = getattr(getattr(query, "from_user", None), "id", None)
+    if not repo_url or user_id is None or query.message is None:
+        if query.message:
+            await query.message.answer("لینک قبلی در دسترس نیست. لینک مخزن را دوباره بفرست.", reply_markup=main_menu_keyboard())
         return
-    await message.answer(result)
+    await _explain_repository(query.message, user_id, repo_url, state)
