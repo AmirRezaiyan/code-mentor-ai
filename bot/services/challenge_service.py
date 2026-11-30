@@ -32,7 +32,12 @@ class DailyChallengeUnavailable(Exception):
     """Raised when no usable daily challenge can be generated or saved."""
 
 
-def _build_challenge_prompt(user: BotUser, date_str: str | None = None, seed: str | None = None) -> str:
+def _build_challenge_prompt(
+    user: BotUser,
+    date_str: str | None = None,
+    seed: str | None = None,
+    difficulty: str = "medium",
+) -> str:
     """
     Build a prompt for the AI that includes:
       - user's profile
@@ -47,9 +52,11 @@ def _build_challenge_prompt(user: BotUser, date_str: str | None = None, seed: st
     seed_line = f"Seed: {seed}" if seed else ""
     prompt = textwrap.dedent(f"""
         You are a senior programming mentor. Produce a single short DAILY CHALLENGE for the user, in strict JSON format ONLY (no extra text).
-        JSON keys: "title", "description", "hint".
+        JSON keys: "title", "description", "hint", "difficulty".
         Keep title short (<=70 chars). Description: 1-3 short paragraphs. Hint: 1 short sentence.
         Use the user's profile to make it relevant.
+        Set the challenge difficulty to {difficulty}. Match the required reasoning and implementation complexity to this level.
+        Difficulty: {difficulty}
 
         Profile:
         Language: {language}
@@ -59,7 +66,7 @@ def _build_challenge_prompt(user: BotUser, date_str: str | None = None, seed: st
         Date (use this to generate a unique challenge for that date): {date_str}
         {seed_line}
 
-        Return JSON only, e.g. {{"title":"...","description":"...","hint":"..."}}
+        Return JSON only, e.g. {{"title":"...","description":"...","hint":"...","difficulty":"{difficulty}"}}
     """).strip()
     return prompt
 
@@ -70,7 +77,14 @@ def _get_existing_daily_challenge_sync(user: BotUser, date) -> Optional[DailyCha
 
 
 @sync_to_async
-def _save_daily_challenge_sync(user: BotUser, date, title: str, description: str, hint: str) -> DailyChallenge:
+def _save_daily_challenge_sync(
+    user: BotUser,
+    date,
+    title: str,
+    description: str,
+    hint: str,
+    difficulty: str,
+) -> DailyChallenge:
     """
     Create or return today's DailyChallenge for user in a race-safe way.
     """
@@ -101,6 +115,7 @@ def _save_daily_challenge_sync(user: BotUser, date, title: str, description: str
                 title=title or "",
                 description=description or "",
                 hint=hint or "",
+                difficulty=difficulty,
                 challenge_key=slugify(title)[:120] if title else None
             )
             return obj
@@ -131,6 +146,9 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
     - else call AI to generate JSON, parse and save, then return it
     """
     today = timezone.localdate()
+    difficulty = getattr(user, "adaptive_difficulty", "medium")
+    if difficulty not in DIFFICULTY_LEVELS:
+        difficulty = "medium"
     try:
         existing = await _get_existing_daily_challenge_sync(user, today)
     except Exception as exc:
@@ -143,10 +161,16 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
             "description": existing.description,
             "hint": existing.hint,
             "challenge_key": existing.challenge_key,
-            "date": existing.date
+            "date": existing.date,
+            "difficulty": getattr(existing, "difficulty", difficulty),
         }
 
-    prompt = _build_challenge_prompt(user, date_str=today.isoformat(), seed=f"user-{getattr(user,'id',user.telegram_id)}")
+    prompt = _build_challenge_prompt(
+        user,
+        date_str=today.isoformat(),
+        seed=f"user-{getattr(user,'id',user.telegram_id)}",
+        difficulty=difficulty,
+    )
     logger.info("Generating daily challenge for user=%s date=%s", getattr(user, "telegram_id", "<unknown>"), today)
     try:
         raw = await _provider_manager.generate_with_fallback(prompt)
@@ -176,6 +200,11 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
         logger.warning("AI returned invalid challenge JSON for user_id=%s", user.telegram_id)
         raise DailyChallengeUnavailable
 
+    reported_difficulty = parsed.get("difficulty")
+    if not isinstance(reported_difficulty, str) or reported_difficulty.strip().lower() != difficulty:
+        logger.warning("AI returned a challenge with mismatched difficulty for user_id=%s", user.telegram_id)
+        raise DailyChallengeUnavailable
+
     title = parsed.get("title")
     description = parsed.get("description")
     hint = parsed.get("hint", "")
@@ -189,7 +218,7 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
     hint = hint.strip()[:500]
 
     try:
-        obj = await _save_daily_challenge_sync(user, today, title, description, hint)
+        obj = await _save_daily_challenge_sync(user, today, title, description, hint, difficulty)
     except Exception as exc:
         logger.exception("Could not save daily challenge for user_id=%s", user.telegram_id)
         raise DailyChallengeUnavailable from exc
@@ -199,7 +228,8 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
         "description": obj.description,
         "hint": obj.hint,
         "challenge_key": obj.challenge_key,
-        "date": obj.date
+        "date": obj.date,
+        "difficulty": getattr(obj, "difficulty", difficulty),
     }
 
 
@@ -511,7 +541,14 @@ def finalize_submission(
 ) -> Dict[str, Any]:
     for attempt in range(SUBMISSION_CLAIM_DB_RETRIES):
         try:
-            return _finalize_submission_atomic(user_id, submission_date, claim_token, challenge_key, chat_id, message_id)
+            return _finalize_submission_atomic(
+                user_id,
+                submission_date,
+                claim_token,
+                challenge_key,
+                chat_id,
+                message_id,
+            )
         except OperationalError as exc:
             if "locked" not in str(exc).lower():
                 raise

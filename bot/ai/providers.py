@@ -90,22 +90,36 @@ class GeminiProvider(AIProvider):
 class MockProvider(AIProvider):
     async def generate(self, prompt: str, *, timeout: int = 12) -> str:
         await asyncio.sleep(0.1)
-        lines = []
+        profile = {}
         for part in prompt.splitlines():
-            if part.strip().lower().startswith(("language:", "experience:", "goal:")):
-                lines.append(part.split(":", 1)[1].strip())
-        lang = lines[0] if len(lines) > 0 else "unknown"
-        exp = lines[1] if len(lines) > 1 else "unknown"
-        goal = lines[2] if len(lines) > 2 else "general"
+            key, separator, value = part.strip().partition(":")
+            if separator:
+                profile[key.lower()] = value.strip()
+        lang = profile.get("language", "unknown")
+        difficulty = profile.get("difficulty", "").lower()
         if "daily challenge" in prompt.lower() and "strict json" in prompt.lower():
-            return json.dumps(
-                {
-                    "title": "شمارش واژه‌های یکتا",
-                    "description": f"تابعی در {lang} بنویس که یک متن دریافت کند و تعداد واژه‌های یکتای آن را برگرداند. فاصله‌ها و بزرگی یا کوچکی حروف را در نظر بگیر.",
-                    "hint": "متن را ابتدا به واژه‌ها تبدیل کن و نسخهٔ نرمال‌شدهٔ هر واژه را در یک مجموعه نگه دار.",
+            challenges = {
+                "easy": {
+                    "title": "بزرگ‌ترین عدد فهرست",
+                    "description": f"تابعی در {lang} بنویس که بزرگ‌ترین عدد یک فهرست را برگرداند و برای فهرست خالی مقدار مشخصی مثل None برگرداند.",
+                    "hint": "یک بار فهرست را پیمایش کن و بزرگ‌ترین مقدار دیده‌شده را نگه دار.",
                 },
-                ensure_ascii=False,
-            )
+                "medium": {
+                    "title": "شمارش فراوانی واژه‌ها",
+                    "description": f"تابعی در {lang} بنویس که فراوانی واژه‌های یک متن را بدون توجه به بزرگی حروف و نشانه‌گذاری برگرداند.",
+                    "hint": "متن را نرمال‌سازی کن و برای هر واژه شمارنده‌ای در یک دیکشنری نگه دار.",
+                },
+                "hard": {
+                    "title": "کوتاه‌ترین مسیر در گراف",
+                    "description": f"تابعی در {lang} بنویس که با پیمایش BFS کوتاه‌ترین مسیر بین دو گره در گراف بدون‌وزن را برگرداند و نبود مسیر را مدیریت کند.",
+                    "hint": "صف را همراه با والد هر گره نگه دار تا پس از رسیدن به مقصد مسیر را بازسازی کنی.",
+                },
+            }
+            challenge = challenges.get(difficulty)
+            if challenge is None:
+                raise ValueError("MockProvider requires an explicit Easy, Medium, or Hard difficulty.")
+            return json.dumps({**challenge, "difficulty": difficulty}, ensure_ascii=False)
+        goal = profile.get("goal", "general")
         return f"Practice small projects in {lang}. Focus on real {goal} tasks. Improve tests."
 
 class ProviderManager:

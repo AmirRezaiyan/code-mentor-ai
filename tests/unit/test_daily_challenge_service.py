@@ -12,7 +12,7 @@ class DailyChallengeServiceTests(unittest.IsolatedAsyncioTestCase):
         self.user = SimpleNamespace(telegram_id=101, id=1, primary_language="Python", experience_level="junior", goal="testing")
 
     async def test_valid_json_challenge_is_saved_and_returned(self):
-        generated = {"title": "Unique words", "description": "Count unique words.", "hint": "Use a set."}
+        generated = {"title": "Unique words", "description": "Count unique words.", "hint": "Use a set.", "difficulty": "medium"}
         saved = {**generated, "challenge_key": "unique-words", "date": challenge_service.timezone.localdate()}
         existing = patch.object(challenge_service, "_get_existing_daily_challenge_sync", AsyncMock(return_value=None))
         provider = patch.object(challenge_service._provider_manager, "generate_with_fallback", AsyncMock(return_value=json.dumps(generated)))
@@ -27,6 +27,40 @@ class DailyChallengeServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["title"], "Unique words")
         save_mock.assert_awaited_once()
+
+    async def test_selected_difficulty_is_sent_to_prompt_and_saved_challenge(self):
+        self.user.adaptive_difficulty = "hard"
+        generated = {"title": "Graph paths", "description": "Find a shortest path.", "hint": "Use a queue.", "difficulty": "hard"}
+        saved = {**generated, "challenge_key": "graph-paths", "date": challenge_service.timezone.localdate(), "difficulty": "hard"}
+        existing = patch.object(challenge_service, "_get_existing_daily_challenge_sync", AsyncMock(return_value=None))
+        provider = patch.object(challenge_service._provider_manager, "generate_with_fallback", AsyncMock(return_value=json.dumps(generated)))
+        save = patch.object(challenge_service, "_save_daily_challenge_sync", AsyncMock(return_value=SimpleNamespace(**saved)))
+        existing.start()
+        provider_mock = provider.start()
+        save_mock = save.start()
+        for item in (existing, provider, save):
+            self.addCleanup(item.stop)
+
+        result = await challenge_service.generate_and_get_daily_challenge(self.user)
+
+        self.assertIn("Set the challenge difficulty to hard", provider_mock.await_args.args[0])
+        self.assertEqual(save_mock.await_args.args[-1], "hard")
+        self.assertEqual(result["difficulty"], "hard")
+
+    async def test_mismatched_generated_difficulty_is_rejected(self):
+        generated = {"title": "Easy task", "description": "Return a value.", "hint": "Start small.", "difficulty": "easy"}
+        existing = patch.object(challenge_service, "_get_existing_daily_challenge_sync", AsyncMock(return_value=None))
+        provider = patch.object(challenge_service._provider_manager, "generate_with_fallback", AsyncMock(return_value=json.dumps(generated)))
+        save = patch.object(challenge_service, "_save_daily_challenge_sync", AsyncMock())
+        existing.start()
+        provider.start()
+        save_mock = save.start()
+        for item in (existing, provider, save):
+            self.addCleanup(item.stop)
+
+        with self.assertRaises(challenge_service.DailyChallengeUnavailable):
+            await challenge_service.generate_and_get_daily_challenge(self.user)
+        save_mock.assert_not_awaited()
 
     async def test_empty_provider_response_is_rejected_without_database_write(self):
         existing = patch.object(challenge_service, "_get_existing_daily_challenge_sync", AsyncMock(return_value=None))
@@ -57,12 +91,14 @@ class DailyChallengeServiceTests(unittest.IsolatedAsyncioTestCase):
         save_mock.assert_not_awaited()
 
     async def test_existing_challenge_is_returned_without_regeneration(self):
+        self.user.adaptive_difficulty = "hard"
         existing_challenge = SimpleNamespace(
             title="Saved challenge",
             description="Keep this challenge unchanged.",
             hint="Use a set.",
             challenge_key="saved-challenge",
             date=challenge_service.timezone.localdate(),
+            difficulty="easy",
         )
         existing = patch.object(challenge_service, "_get_existing_daily_challenge_sync", AsyncMock(return_value=existing_challenge))
         provider = patch.object(challenge_service._provider_manager, "generate_with_fallback", AsyncMock())
@@ -76,6 +112,7 @@ class DailyChallengeServiceTests(unittest.IsolatedAsyncioTestCase):
         result = await challenge_service.generate_and_get_daily_challenge(self.user)
 
         self.assertEqual(result["title"], "Saved challenge")
+        self.assertEqual(result["difficulty"], "easy")
         provider_mock.assert_not_awaited()
         save_mock.assert_not_awaited()
 
