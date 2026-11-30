@@ -35,6 +35,15 @@ The review is designed to help developers understand not only what could be impr
 - Stores code review feedback and scores.
 - Provides access to previous attempts and learning progress.
 
+🧭 Personalized Learning Roadmaps
+
+- Creates a persistent roadmap from curated Python and language-neutral developer templates.
+- Uses the saved profile and user-confirmed known skills; users review those skills before generation.
+- Uses the existing AI provider manager to adapt objectives and choose among template-approved optional stages. Prerequisites remain authoritative, and invalid or unavailable AI responses fall back to the trusted template.
+- Tracks locked, available, in-progress, and completed stages. Users can inspect stages, start or complete them, and explicitly replace a roadmap while preserving compatible completed skills.
+- Associates daily challenges with the current roadmap stage when one is available. An accepted solution can complete only that linked stage; Adaptive Difficulty continues to control challenge difficulty independently.
+- Keeps roadmap tracking separate from "My Progress", which continues to show challenge history and streaks.
+
 👨‍🏫 Personalized Programming Advice
 
 The "/advice" command provides programming guidance tailored to the user's:
@@ -135,6 +144,7 @@ Main Components
 
 - Handlers: Process Telegram commands, messages, and user interactions.
 - Services: Implement challenge generation, code review, advice, repository analysis, and progress tracking.
+- Roadmap services: Validate curated skill graphs, personalize roadmaps through the shared AI provider manager, and track prerequisite-aware progress.
 - AI Layer: Provides an abstraction for AI integrations and fallback behavior.
 - Models: Store user profiles, daily challenges, challenge attempts, and code review feedback.
 - Django Management Commands: Provide project management and bot execution entry points.
@@ -167,6 +177,10 @@ The submitted solution is analyzed and the user receives feedback, including str
 
 Challenge completion and review results are saved, allowing users to revisit their previous attempts and monitor their consistency.
 
+6. Learning Roadmap
+
+Use `/roadmap` or the Roadmap menu entry to confirm known skills and create a learning path. The current stage can guide the next daily challenge. Replacing a path requires confirmation; completed skills with matching stable catalog keys are carried forward when their prerequisites remain complete.
+
 ---
 
 📱 Bot Commands
@@ -177,6 +191,7 @@ Command| Description
 "/daily_challenge"| Get today's programming challenge
 "/challenge_done"| Complete a challenge and submit code
 "/my_attempts"| View previous attempts and streaks
+"/roadmap"| Create, view, and update a personalized learning roadmap
 "/advice"| Get personalized programming advice
 "/profile"| View or update your learning profile
 "/explain_github"| Analyze and explain a GitHub repository
@@ -317,6 +332,18 @@ Stores code review results.
 - Weaknesses
 - Suggestions
 - Creation timestamp
+
+"LearningSkill", "BotUserSkill", "LearningRoadmap", and "RoadmapNode"
+
+Store the canonical skill catalog, user-confirmed skills, versioned roadmap snapshots, prerequisite edges, and stage progress. Daily challenges may link to a roadmap node; existing challenges remain unlinked and valid.
+
+🧭 Roadmap Templates, AI, and Operations
+
+Roadmap templates are maintained in `bot/roadmap_templates.py`. Template keys and skill keys are stable identifiers: increment a template version for path changes, and increment a skill revision (or use a new key) if its meaning changes. Completion carries over only when the stable key and revision match. The registry validates node uniqueness, skill references, prerequisites, difficulty values, and dependency cycles. Run `py -m unittest tests.unit.test_roadmap_templates -v` when editing templates.
+
+AI personalization uses the existing `ProviderManager`. It may adapt objectives, difficulty recommendations, and the order of dependency-compatible stages; it cannot add unapproved skills or change prerequisite edges. Provider failures or invalid output are logged and use the curated template instead. The user's profile goal and confirmed known skills remain authoritative.
+
+Roadmap migrations are additive. Apply them with `py manage.py migrate`; do not reset the database. Existing challenge and attempt history is not backfilled into roadmap progress. Adaptive Difficulty remains based on the existing challenge evaluation history and is not changed by roadmap stage transitions.
 
 ---
 
