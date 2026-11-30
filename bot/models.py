@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
 import uuid
@@ -86,6 +87,31 @@ class DailyChallenge(models.Model):
         unique_together = ("user", "date")
         indexes = [
             models.Index(fields=["user", "date"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(adaptive_score__isnull=True, adaptive_evaluated_at__isnull=True)
+                    | Q(adaptive_score__isnull=False, adaptive_evaluated_at__isnull=False)
+                ),
+                name="dailychallenge_adaptive_eval_complete",
+            ),
+        ]
+
+
+class ProcessedSubmissionEvent(models.Model):
+    challenge = models.ForeignKey(DailyChallenge, on_delete=models.CASCADE, related_name="submission_events")
+    chat_id = models.BigIntegerField()
+    message_id = models.BigIntegerField()
+    was_successful = models.BooleanField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("chat_id", "message_id"),
+                name="uniq_telegram_chat_message",
+            ),
         ]
         
         

@@ -24,10 +24,12 @@ class FakeState:
 
 
 class FakeMessage:
-    def __init__(self, text=None, document=None, user_id=73):
+    def __init__(self, text=None, document=None, user_id=73, message_id=1):
         self.text = text
         self.document = document
         self.from_user = SimpleNamespace(id=user_id, username="tester")
+        self.chat = SimpleNamespace(id=user_id)
+        self.message_id = message_id
         self.answers = []
 
     async def answer(self, text, **kwargs):
@@ -43,6 +45,16 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.sync_adapter = patch.object(submission, "sync_to_async", self._sync_to_async)
         self.sync_adapter.start()
         self.addCleanup(self.sync_adapter.stop)
+        failed_submission_recorder = patch.object(
+            submission,
+            "record_failed_submission",
+            return_value={"recorded": True, "failed_submission_count": 1},
+        )
+        self.failed_submission_recorder_mock = failed_submission_recorder.start()
+        self.addCleanup(failed_submission_recorder.stop)
+        processed_check = patch.object(submission, "has_processed_submission_event", return_value=False)
+        processed_check.start()
+        self.addCleanup(processed_check.stop)
 
     @staticmethod
     def _sync_to_async(func, **kwargs):
@@ -86,7 +98,9 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
         await submission.handle_submission(message, self.state)
 
         verifier_mock.assert_awaited_once_with(self.user, self.challenge, message.text)
-        database_mocks[-1].assert_called_once_with(1, submission.timezone.localdate(), "claim-token", "today-key")
+        database_mocks[-1].assert_called_once_with(
+            1, submission.timezone.localdate(), "claim-token", "today-key", 73, 1
+        )
         reviewer_mock.assert_awaited_once()
         database_mocks[-2].assert_not_called()
         self.assertTrue(self.state.cleared)
@@ -124,7 +138,7 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.state.cleared)
         self.assertTrue(any("در حال بررسی" in answer for answer in message.answers))
 
-    async def test_rejected_verification_releases_claim_and_keeps_submission_state(self):
+    async def test_rejected_verification_records_failure_and_keeps_submission_state(self):
         database_mocks = self._start_database_mocks()
         verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": False, "score": 0.4, "reason": "incomplete"}))
         verifier.start()
@@ -133,10 +147,57 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         await submission.handle_submission(message, self.state)
 
-        database_mocks[-2].assert_called_once_with(1, submission.timezone.localdate(), "claim-token")
+        self.failed_submission_recorder_mock.assert_called_once_with(
+            1, submission.timezone.localdate(), "claim-token", "today-key", 73, 1
+        )
+        database_mocks[-2].assert_not_called()
         database_mocks[-1].assert_not_called()
         self.assertFalse(self.state.cleared)
         self.assertTrue(any("مرتبط یا کامل نیست" in answer for answer in message.answers))
+
+    async def test_failed_result_notifies_only_when_difficulty_decreases(self):
+        self._start_database_mocks()
+        self.failed_submission_recorder_mock.return_value = {
+            "recorded": True,
+            "failed_submission_count": 3,
+            "difficulty_change": "decreased",
+        }
+        verifier = patch.object(
+            submission,
+            "verify_submission",
+            AsyncMock(return_value={"ok": False, "score": 0.1, "reason": "incomplete"}),
+        )
+        verifier.start()
+        self.addCleanup(verifier.stop)
+        message = FakeMessage(text="print('partial')")
+
+        await submission.handle_submission(message, self.state)
+
+        self.assertIn("چالش‌های بعدی", message.answers[-1])
+        self.assertFalse(self.state.cleared)
+
+    async def test_successful_result_notifies_when_difficulty_increases(self):
+        database_mocks = self._start_database_mocks()
+        database_mocks[-1].return_value["difficulty_change"] = "increased"
+        verifier = patch.object(
+            submission,
+            "verify_submission",
+            AsyncMock(return_value={"ok": True, "score": 1, "reason": "complete"}),
+        )
+        reviewer = patch.object(
+            submission,
+            "review_code_structured",
+            AsyncMock(return_value=(self.feedback, False)),
+        )
+        verifier.start()
+        reviewer.start()
+        self.addCleanup(verifier.stop)
+        self.addCleanup(reviewer.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        self.assertIn("چالش‌های بعدی دشوارتر", message.answers[-1])
 
     async def test_malformed_verification_result_releases_claim_without_finalizing(self):
         database_mocks = self._start_database_mocks()

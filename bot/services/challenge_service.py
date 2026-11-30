@@ -15,7 +15,13 @@ from asgiref.sync import sync_to_async
 
 from bot.adaptive_difficulty import DIFFICULTY_LEVELS, apply_challenge_evaluation
 from bot.ai.providers import ProviderManager
-from bot.models import DailyChallenge, ChallengeAttempt, BotUser, SubmissionClaim
+from bot.models import (
+    BotUser,
+    ChallengeAttempt,
+    DailyChallenge,
+    ProcessedSubmissionEvent,
+    SubmissionClaim,
+)
 
 logger = logging.getLogger(__name__)
 _provider_manager = ProviderManager()  
@@ -297,12 +303,118 @@ def release_submission_claim(user_id: int, submission_date, token: uuid.UUID) ->
     ).delete()
 
 
+def has_processed_submission_event(chat_id: int, message_id: int) -> bool:
+    return ProcessedSubmissionEvent.objects.filter(chat_id=chat_id, message_id=message_id).exists()
+
+
+@transaction.atomic
+def _record_failed_submission_atomic(
+    user_id: int,
+    submission_date,
+    claim_token: uuid.UUID,
+    challenge_key: Optional[str],
+    chat_id: int,
+    message_id: int,
+) -> Dict[str, Any]:
+    claim_filter = {
+        "user_id": user_id,
+        "date": submission_date,
+        "claim_token": claim_token,
+    }
+    cutoff = timezone.now() - timedelta(seconds=settings.SUBMISSION_CLAIM_TIMEOUT_SECONDS)
+    owned = SubmissionClaim.objects.filter(
+        **claim_filter,
+        claimed_at__gte=cutoff,
+    ).update(claim_token=F("claim_token"))
+    if not owned:
+        return {"error": "claim_lost"}
+
+    challenge = DailyChallenge.objects.select_for_update().filter(
+        user_id=user_id,
+        date=submission_date,
+        challenge_key=challenge_key,
+    ).first()
+    if challenge is None:
+        SubmissionClaim.objects.filter(**claim_filter).delete()
+        return {"error": "no_challenge"}
+
+    if ChallengeAttempt.objects.filter(user_id=user_id, date=submission_date).exists():
+        SubmissionClaim.objects.filter(**claim_filter).delete()
+        return {"error": "already_completed"}
+
+    try:
+        with transaction.atomic():
+            ProcessedSubmissionEvent.objects.create(
+                challenge=challenge,
+                chat_id=chat_id,
+                message_id=message_id,
+                was_successful=False,
+            )
+    except IntegrityError:
+        if not ProcessedSubmissionEvent.objects.filter(chat_id=chat_id, message_id=message_id).exists():
+            raise
+        SubmissionClaim.objects.filter(**claim_filter).delete()
+        return {"error": "duplicate_event"}
+
+    challenge.failed_submission_count += 1
+    challenge.save(update_fields=("failed_submission_count",))
+    difficulty_change = None
+    if (
+        challenge.failed_submission_count >= settings.ADAPTIVE_DIFFICULTY_FAILURE_ATTEMPTS
+        and challenge.adaptive_evaluated_at is None
+    ):
+        difficulty_change = apply_challenge_evaluation(
+            user_id,
+            challenge,
+            solved=False,
+            evaluated_submissions=challenge.failed_submission_count,
+        )
+
+    deleted, _ = SubmissionClaim.objects.filter(**claim_filter).delete()
+    if deleted != 1:
+        raise RuntimeError("Submission claim ownership changed while recording a failed result.")
+    return {
+        "recorded": True,
+        "failed_submission_count": challenge.failed_submission_count,
+        "difficulty_change": difficulty_change,
+    }
+
+
+def record_failed_submission(
+    user_id: int,
+    submission_date,
+    claim_token: uuid.UUID,
+    challenge_key: Optional[str],
+    chat_id: int,
+    message_id: int,
+) -> Dict[str, Any]:
+    for attempt in range(SUBMISSION_CLAIM_DB_RETRIES):
+        try:
+            return _record_failed_submission_atomic(
+                user_id,
+                submission_date,
+                claim_token,
+                challenge_key,
+                chat_id,
+                message_id,
+            )
+        except OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
+            if attempt + 1 == SUBMISSION_CLAIM_DB_RETRIES:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+    raise RuntimeError("Failed submission retry loop exited unexpectedly.")
+
+
 @transaction.atomic
 def _finalize_submission_atomic(
     user_id: int,
     submission_date,
     claim_token: uuid.UUID,
     challenge_key: Optional[str],
+    chat_id: int,
+    message_id: int,
 ) -> Dict[str, Any]:
     """Record an attempt only while the caller still owns the unexpired claim."""
     claim_filter = {
@@ -349,7 +461,16 @@ def _finalize_submission_atomic(
                 date=submission_date,
                 challenge_key=challenge_key,
             )
+            ProcessedSubmissionEvent.objects.create(
+                challenge=daily_challenge,
+                chat_id=chat_id,
+                message_id=message_id,
+                was_successful=True,
+            )
     except IntegrityError:
+        if ProcessedSubmissionEvent.objects.filter(chat_id=chat_id, message_id=message_id).exists():
+            claim.delete()
+            return {"error": "duplicate_event"}
         attempt = ChallengeAttempt.objects.select_for_update().filter(
             user_id=user_id,
             date=submission_date,
@@ -385,10 +506,12 @@ def finalize_submission(
     submission_date,
     claim_token: uuid.UUID,
     challenge_key: Optional[str],
+    chat_id: int,
+    message_id: int,
 ) -> Dict[str, Any]:
     for attempt in range(SUBMISSION_CLAIM_DB_RETRIES):
         try:
-            return _finalize_submission_atomic(user_id, submission_date, claim_token, challenge_key)
+            return _finalize_submission_atomic(user_id, submission_date, claim_token, challenge_key, chat_id, message_id)
         except OperationalError as exc:
             if "locked" not in str(exc).lower():
                 raise

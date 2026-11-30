@@ -15,6 +15,8 @@ from bot.utils.security import ALLOWED_SUBMISSION_EXTENSIONS, is_payload_too_lar
 from bot.services.challenge_service import (
     acquire_submission_claim,
     finalize_submission,
+    has_processed_submission_event,
+    record_failed_submission,
     release_submission_claim,
     verify_submission,
 )
@@ -119,6 +121,12 @@ async def handle_submission(message: Message, state: FSMContext):
         await answer_and_clear("⚠️ کاربری پیدا نشد. ابتدا /start بزن.")
         return
 
+    chat_id = getattr(getattr(message, "chat", None), "id", None)
+    message_id = getattr(message, "message_id", None)
+    if not isinstance(chat_id, int) or isinstance(chat_id, bool) or not isinstance(message_id, int) or isinstance(message_id, bool):
+        await answer_and_clear("شناسهٔ پیام در دسترس نیست. لطفاً ارسال راه‌حل را دوباره شروع کن.")
+        return
+
     submission_text = None
     if message.text:
         submission_text = message.text.strip()
@@ -157,6 +165,16 @@ async def handle_submission(message: Message, state: FSMContext):
         return
     if already_completed:
         await answer_and_clear("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
+        return
+
+    try:
+        event_already_processed = await sync_to_async(has_processed_submission_event)(chat_id, message_id)
+    except Exception as exc:
+        logger.exception("Failed to check submission event idempotency: %s", exc)
+        await answer_and_clear("❌ خطایی هنگام بررسی پیام رخ داد. لطفاً دوباره تلاش کن.")
+        return
+    if event_already_processed:
+        await update_progress("این پیام قبلاً بررسی شده است؛ برای تلاش تازه، کد را در پیام جدید بفرست.")
         return
 
     try:
@@ -214,16 +232,38 @@ async def handle_submission(message: Message, state: FSMContext):
         reason = str(reason)
 
     if not ok:
-        await release_claim()
-        await update_progress(
+        try:
+            failure_result = await sync_to_async(record_failed_submission)(
+                user.id, today, claim_token, dc.challenge_key, chat_id, message_id
+            )
+        except Exception as exc:
+            logger.exception("Failed to record rejected challenge submission: %s", exc)
+            await release_claim()
+            failure_result = {}
+        if failure_result.get("error") == "already_completed":
+            await answer_and_clear("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
+            return
+        if failure_result.get("error") == "claim_lost":
+            await update_progress("⏳ زمان بررسی این ارسال به پایان رسیده است؛ لطفاً دوباره ارسال کنید.")
+            return
+        if failure_result.get("error") == "duplicate_event":
+            await update_progress("این پیام قبلاً بررسی شده است؛ برای تلاش تازه، کد را در پیام جدید بفرست.")
+            return
+
+        failure_message = (
             f"کد ارسالی به نظر مرتبط یا کامل نیست.\n"
             f"امتیاز تطبیق: {score:.2f}/1\nدلیل: {reason[:500]}\n\n"
             "کدت را اصلاح و دوباره بفرست، یا /daily_challenge را برای دیدن متن چالش اجرا کن."
         )
+        if failure_result.get("difficulty_change") == "decreased":
+            failure_message += "\n\nبا هم مبانی را تقویت می‌کنیم؛ چالش‌های بعدی کمی ساده‌تر خواهند بود تا با اطمینان بیشتری پیش بروی."
+        await update_progress(failure_message)
         return
 
     try:
-        result = await sync_to_async(finalize_submission)(user.id, today, claim_token, dc.challenge_key)
+        result = await sync_to_async(finalize_submission)(
+            user.id, today, claim_token, dc.challenge_key, chat_id, message_id
+        )
     except Exception as exc:
         logger.exception("Failed to record challenge attempt: %s", exc)
         await release_claim()
@@ -239,6 +279,8 @@ async def handle_submission(message: Message, state: FSMContext):
             await answer_and_clear("⏳ زمان بررسی این ارسال به پایان رسیده است؛ لطفاً دوباره ارسال کنید.")
         elif result["error"] == "already_completed":
             await answer_and_clear("✅ تلاش امروز قبلاً ثبت شده است. برای مشاهده تاریخچه از /my_attempts استفاده کنید.")
+        elif result["error"] == "duplicate_event":
+            await update_progress("این پیام قبلاً بررسی شده است؛ برای تلاش تازه، کد را در پیام جدید بفرست.")
         else:
             await answer_and_clear("❌ خطایی هنگام ثبت تلاش رخ داد.")
         return
@@ -270,18 +312,26 @@ async def handle_submission(message: Message, state: FSMContext):
             f"سلسله روزهای پیاپی شما اکنون: {streak} 🔥\n\n"
         )
 
+    difficulty_notice = {
+        "increased": "عملکرد اخیرت عالی بوده است. چالش‌های بعدی دشوارتر خواهند بود.",
+        "decreased": "با هم مبانی را تقویت می‌کنیم؛ چالش‌های بعدی کمی ساده‌تر خواهند بود تا با اطمینان بیشتری پیش بروی.",
+    }.get(result.get("difficulty_change"), "")
+
     await state.clear()
 
     try:
         feedback_obj, used_local = await review_code_structured(user.id, dc.challenge_key, submission_text, user_level=user.experience_level or "junior")
         await update_progress(
-            format_submission_feedback(feedback_obj, streak, used_local, score, reason),
+            format_submission_feedback(feedback_obj, streak, used_local, score, reason)
+            + (f"\n\n{difficulty_notice}" if difficulty_notice else ""),
             parse_mode="HTML",
         )
     except Exception:
         logger.exception("Structured feedback failed after completion user_id=%s", user_id)
         await update_progress(
-            congrats_header + "⚠️ متأسفانه تولید بازخورد AI فعلاً ممکن نیست — بعداً تلاش کن."
+            congrats_header
+            + "⚠️ متأسفانه تولید بازخورد AI فعلاً ممکن نیست — بعداً تلاش کن."
+            + (f"\n\n{difficulty_notice}" if difficulty_notice else "")
         )
 
 
