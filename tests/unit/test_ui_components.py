@@ -61,13 +61,14 @@ class UIComponentTests(unittest.TestCase):
 
     def test_onboarding_and_profile_messages_use_html_and_escape_dynamic_values(self):
         profile = format_profile(
-            SimpleNamespace(primary_language="<Python>", experience_level="mid", goal="<build & ship>", username="<@learner>")
+            SimpleNamespace(primary_language="<Python>", experience_level="mid", goal="<build & ship>", username="<@learner>", adaptive_difficulty="hard")
         )
         prompts = [format_onboarding_prompt(step) for step in ("language", "experience", "goal")]
 
         self.assertIn("<b>👤 پروفایل من</b>", profile)
         self.assertIn("&lt;Python&gt;", profile)
         self.assertIn("&lt;@learner&gt;", profile)
+        self.assertIn("سختی فعلی چالش‌ها: دشوار", profile)
         self.assertNotIn("<@learner>", profile)
         self.assertTrue(all("<b>تنظیم پروفایل</b>" in prompt for prompt in prompts))
         self.assertTrue(all("**" not in prompt for prompt in prompts))
@@ -99,7 +100,7 @@ class UIComponentTests(unittest.TestCase):
             SimpleNamespace(experience_level="junior", primary_language="Python"),
         )
         profile = format_profile(
-            SimpleNamespace(primary_language="<Python>", experience_level="mid", goal="x" * 5000, username=None)
+            SimpleNamespace(primary_language="<Python>", experience_level="mid", goal="x" * 5000, username=None, adaptive_difficulty="easy")
         )
 
         self.assertIn("&lt;script&gt;", challenge)

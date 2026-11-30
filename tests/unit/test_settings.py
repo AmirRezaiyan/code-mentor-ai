@@ -54,6 +54,9 @@ class SettingsTests(unittest.TestCase):
             self.assertGreaterEqual(settings_module.AI_RETRY_MAX, 0)
             self.assertGreater(settings_module.GITHUB_EXPLAIN_COOLDOWN_SECONDS, 0)
             self.assertGreater(settings_module.SUBMISSION_CLAIM_TIMEOUT_SECONDS, 0)
+            self.assertEqual(settings_module.ADAPTIVE_DIFFICULTY_WINDOW, 5)
+            self.assertEqual(settings_module.ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS, 3)
+            self.assertEqual(settings_module.ADAPTIVE_DIFFICULTY_INCREASE_THRESHOLD, 0.8)
 
     def test_invalid_rate_limit_environment_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "AI_RATE_LIMIT_PER_MINUTE"):
@@ -63,6 +66,24 @@ class SettingsTests(unittest.TestCase):
     def test_invalid_claim_timeout_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "SUBMISSION_CLAIM_TIMEOUT_SECONDS"):
             with configured_environment({"DEBUG": "true", "SUBMISSION_CLAIM_TIMEOUT_SECONDS": "0"}):
+                pass
+
+    def test_adaptive_evaluation_window_cannot_be_smaller_than_minimum(self):
+        with self.assertRaisesRegex(ValueError, "cannot exceed"):
+            with configured_environment({
+                "DEBUG": "true",
+                "ADAPTIVE_DIFFICULTY_WINDOW": "2",
+                "ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS": "3",
+            }):
+                pass
+
+    def test_adaptive_thresholds_must_be_ordered(self):
+        with self.assertRaisesRegex(ValueError, "lower than"):
+            with configured_environment({
+                "DEBUG": "true",
+                "ADAPTIVE_DIFFICULTY_INCREASE_THRESHOLD": "0.5",
+                "ADAPTIVE_DIFFICULTY_DECREASE_THRESHOLD": "0.5",
+            }):
                 pass
 
 

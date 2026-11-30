@@ -44,6 +44,17 @@ def _env_integer(name: str, default: int, *, allow_zero: bool = False) -> int:
     return value
 
 
+def _env_float(name: str, default: float) -> float:
+    raw_value = os.getenv(name, str(default))
+    try:
+        value = float(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number between 0 and 1.") from exc
+    if not 0 <= value <= 1:
+        raise ValueError(f"{name} must be a number between 0 and 1.")
+    return value
+
+
 DEBUG = _env_bool("DEBUG", default=False)
 SECRET_KEY = os.getenv("SECRET_KEY")
 if not SECRET_KEY:
@@ -64,6 +75,17 @@ AI_REQUEST_TIMEOUT = _env_integer("AI_REQUEST_TIMEOUT", 12)
 AI_RETRY_MAX = _env_integer("AI_RETRY_MAX", 2, allow_zero=True)
 GITHUB_EXPLAIN_COOLDOWN_SECONDS = _env_integer("GITHUB_EXPLAIN_COOLDOWN_SECONDS", 30)
 SUBMISSION_CLAIM_TIMEOUT_SECONDS = _env_integer("SUBMISSION_CLAIM_TIMEOUT_SECONDS", 300)
+ADAPTIVE_DIFFICULTY_WINDOW = _env_integer("ADAPTIVE_DIFFICULTY_WINDOW", 5)
+ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS = _env_integer("ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS", 3)
+ADAPTIVE_DIFFICULTY_INCREASE_THRESHOLD = _env_float("ADAPTIVE_DIFFICULTY_INCREASE_THRESHOLD", 0.8)
+ADAPTIVE_DIFFICULTY_DECREASE_THRESHOLD = _env_float("ADAPTIVE_DIFFICULTY_DECREASE_THRESHOLD", 0.35)
+ADAPTIVE_DIFFICULTY_FAILURE_ATTEMPTS = _env_integer("ADAPTIVE_DIFFICULTY_FAILURE_ATTEMPTS", 3)
+ADAPTIVE_DIFFICULTY_COOLDOWN_DAYS = _env_integer("ADAPTIVE_DIFFICULTY_COOLDOWN_DAYS", 7, allow_zero=True)
+ADAPTIVE_DIFFICULTY_HISTORY_DAYS = _env_integer("ADAPTIVE_DIFFICULTY_HISTORY_DAYS", 30)
+if ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS > ADAPTIVE_DIFFICULTY_WINDOW:
+    raise ValueError("ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS cannot exceed ADAPTIVE_DIFFICULTY_WINDOW.")
+if ADAPTIVE_DIFFICULTY_DECREASE_THRESHOLD >= ADAPTIVE_DIFFICULTY_INCREASE_THRESHOLD:
+    raise ValueError("Adaptive difficulty decrease threshold must be lower than its increase threshold.")
 
 
 # Application definition

@@ -247,8 +247,15 @@ Copy the file only when you do not already have a configured ".env", so you do n
 | `AI_RETRY_MAX` | Optional non-negative integer retries per provider; defaults to `2`. Set to `0` to disable retries. |
 | `GITHUB_EXPLAIN_COOLDOWN_SECONDS` | Optional positive integer per-user cooldown; defaults to `30` seconds. GitHub analysis does not require a GitHub token. |
 | `SUBMISSION_CLAIM_TIMEOUT_SECONDS` | Optional positive integer reservation timeout; defaults to `300` seconds. |
+| `ADAPTIVE_DIFFICULTY_WINDOW` | Recent evaluated challenges included in the performance average; defaults to `5`. |
+| `ADAPTIVE_DIFFICULTY_MIN_EVALUATIONS` | Minimum recent evaluations needed before a level change; defaults to `3` and cannot exceed the window. |
+| `ADAPTIVE_DIFFICULTY_INCREASE_THRESHOLD` | Average score at or above which difficulty increases one level; defaults to `0.8`. |
+| `ADAPTIVE_DIFFICULTY_DECREASE_THRESHOLD` | Average score at or below which difficulty decreases one level; defaults to `0.35` and must be below the increase threshold. |
+| `ADAPTIVE_DIFFICULTY_FAILURE_ATTEMPTS` | Rejected verifier submissions before an unsolved challenge counts as one failed evaluation; defaults to `3`. |
+| `ADAPTIVE_DIFFICULTY_COOLDOWN_DAYS` | Minimum days between difficulty changes; defaults to `7`. Set to `0` to disable the cooldown. |
+| `ADAPTIVE_DIFFICULTY_HISTORY_DAYS` | Ignore evaluations older than this many days; defaults to `30`. |
 
-The numeric settings must be integers greater than zero, except `AI_RETRY_MAX`, which may be zero. The local ".env" is ignored by Git and must never be committed. Keep real tokens and keys out of source control; ".env.example" contains placeholders only.
+Adaptive performance scores are deterministic: a first-submission solve scores `1`, a solve after additional rejected submissions is weighted as `1 / submissions`, and an unresolved challenge scores `0` after the configured rejection count. The mean of the most recent evaluations is compared with the configured thresholds; each adjustment moves only one level between Easy, Medium, and Hard. New users begin at Medium. The local ".env" is ignored by Git and must never be committed. Keep real tokens and keys out of source control; ".env.example" contains placeholders only.
 
 5. Apply Database Migrations
 

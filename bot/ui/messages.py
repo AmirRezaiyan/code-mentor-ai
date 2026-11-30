@@ -25,11 +25,16 @@ def escape_html(value: Any, limit: int = 1000) -> str:
 
 
 def format_challenge(challenge: Mapping[str, Any], user: Any) -> str:
-    level = {
+    experience = {
         "junior": "تازه‌کار",
         "mid": "متوسط",
         "senior": "پیشرفته",
     }.get(getattr(user, "experience_level", None), "ثبت‌نشده")
+    difficulty = {
+        "easy": "آسان",
+        "medium": "متوسط",
+        "hard": "دشوار",
+    }.get(challenge.get("difficulty"), "متوسط")
     language = getattr(user, "primary_language", None) or "ثبت‌نشده"
     hint = challenge.get("hint")
     hint_status = "راهنما آماده است؛ از دکمهٔ پایین استفاده کن." if hint else "برای این چالش راهنمایی ثبت نشده است."
@@ -37,17 +42,24 @@ def format_challenge(challenge: Mapping[str, Any], user: Any) -> str:
         "<b>🎯 چالش روز</b>\n\n"
         f"<b>{escape_html(challenge.get('title') or 'چالش برنامه‌نویسی', 300)}</b>\n\n"
         f"{escape_html(challenge.get('description') or 'توضیحی برای این چالش ثبت نشده است.', 2500)}\n\n"
-        f"سطح: {escape_html(level, 60)}  |  زبان: {escape_html(language, 100)}\n\n"
+        f"تجربه: {escape_html(experience, 60)}  |  سختی چالش: {escape_html(difficulty, 60)}\n"
+        f"زبان: {escape_html(language, 100)}\n\n"
         f"{hint_status}\n"
         "برای بررسی راه‌حل، از دکمهٔ «ارسال راه‌حل» استفاده کن یا /challenge_done را بزن."
     )
 
 
 def format_profile(user: Any) -> str:
+    adaptive_difficulty = {
+        "easy": "آسان",
+        "medium": "متوسط",
+        "hard": "دشوار",
+    }.get(getattr(user, "adaptive_difficulty", "medium"), "متوسط")
     return (
         "<b>👤 پروفایل من</b>\n\n"
         f"زبان برنامه‌نویسی: {escape_html(getattr(user, 'primary_language', None) or 'ثبت‌نشده', 200)}\n"
         f"سطح تجربه: {escape_html(getattr(user, 'experience_level', None) or 'ثبت‌نشده', 100)}\n"
+        f"سختی فعلی چالش‌ها: {adaptive_difficulty}\n"
         f"هدف یادگیری: {escape_html(getattr(user, 'goal', None) or 'ثبت‌نشده', 600)}\n"
         f"نام کاربری: {escape_html(getattr(user, 'username', None) or 'ثبت‌نشده', 200)}"
     )
