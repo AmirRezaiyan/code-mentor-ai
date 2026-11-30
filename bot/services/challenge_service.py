@@ -13,6 +13,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from asgiref.sync import sync_to_async
 
+from bot.adaptive_difficulty import DIFFICULTY_LEVELS, apply_challenge_evaluation
 from bot.ai.providers import ProviderManager
 from bot.models import DailyChallenge, ChallengeAttempt, BotUser, SubmissionClaim
 
@@ -321,12 +322,12 @@ def _finalize_submission_atomic(
         return {"error": "claim_lost"}
 
     claim = SubmissionClaim.objects.select_for_update().get(**claim_filter)
-    challenge_exists = DailyChallenge.objects.filter(
+    daily_challenge = DailyChallenge.objects.select_for_update().filter(
         user_id=user_id,
         date=submission_date,
         challenge_key=challenge_key,
-    ).exists()
-    if not challenge_exists:
+    ).first()
+    if daily_challenge is None:
         claim.delete()
         return {"error": "no_challenge"}
 
@@ -361,13 +362,22 @@ def _finalize_submission_atomic(
             "streak": _compute_streak_sync(attempt.user, upto_date=submission_date),
         }
 
+    difficulty_change = apply_challenge_evaluation(
+        user_id,
+        daily_challenge,
+        solved=True,
+        evaluated_submissions=daily_challenge.failed_submission_count + 1,
+    )
     deleted, _ = SubmissionClaim.objects.filter(**claim_filter).delete()
     if deleted != 1:
         raise RuntimeError("Submission claim ownership changed during finalization.")
-    return {
+    result = {
         "created": True,
         "streak": _compute_streak_sync(attempt.user, upto_date=submission_date),
     }
+    if difficulty_change is not None:
+        result["difficulty_change"] = difficulty_change
+    return result
 
 
 def finalize_submission(

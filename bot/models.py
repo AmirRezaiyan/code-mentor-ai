@@ -3,6 +3,13 @@ from django.utils import timezone
 from django.utils.text import slugify
 import uuid
 
+DIFFICULTY_CHOICES = [
+    ("easy", "Easy"),
+    ("medium", "Medium"),
+    ("hard", "Hard"),
+]
+
+
 class BotUser(models.Model):
     telegram_id = models.BigIntegerField(unique=True)
     username = models.CharField(max_length=150, null=True, blank=True)
@@ -15,6 +22,8 @@ class BotUser(models.Model):
     ]
     experience_level = models.CharField(max_length=10, choices=EXPERIENCE_CHOICES, null=True, blank=True)
     goal = models.CharField(max_length=300, null=True, blank=True)
+    adaptive_difficulty = models.CharField(max_length=10, choices=DIFFICULTY_CHOICES, default="medium")
+    adaptive_difficulty_updated_at = models.DateTimeField(null=True, blank=True)
 
     debug_mode = models.BooleanField(default=False)
 
@@ -65,6 +74,10 @@ class DailyChallenge(models.Model):
     title = models.CharField(max_length=400)
     description = models.TextField(null=True, blank=True)
     hint = models.CharField(max_length=500, null=True, blank=True)
+    difficulty = models.CharField(max_length=10, choices=DIFFICULTY_CHOICES, default="medium")
+    failed_submission_count = models.PositiveIntegerField(default=0)
+    adaptive_score = models.FloatField(null=True, blank=True)
+    adaptive_evaluated_at = models.DateTimeField(null=True, blank=True)
 
     date = models.DateField(default=timezone.localdate)
     created_at = models.DateTimeField(auto_now_add=True)
