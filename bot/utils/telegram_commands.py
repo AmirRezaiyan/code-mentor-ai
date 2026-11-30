@@ -7,6 +7,7 @@ async def set_bot_commands(bot: Bot):
         BotCommand(command="daily_challenge", description="دریافت چالش برنامه‌نویسی امروز"),
         BotCommand(command="challenge_done", description="ثبت انجام چالش امروز"),
         BotCommand(command="my_attempts", description="مشاهده تلاش‌ها و استریک‌ها"),
+        BotCommand(command="roadmap", description="مشاهده و مدیریت مسیر یادگیری"),
         BotCommand(command="advice", description="دریافت راهنمایی و منتورینگ"),
         BotCommand(command="profile", description="مشاهده یا ویرایش پروفایل"),
         BotCommand(command="explain_github", description="ارسال لینک GitHub برای توضیح پروژه"),

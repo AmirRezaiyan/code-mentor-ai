@@ -7,6 +7,10 @@ class Onboarding(StatesGroup):
     experience = State()      # سطح تجربه
     goal = State()            # هدف از یادگیری/پروژه
 
+
+class RoadmapSetup(StatesGroup):
+    confirming_known_skills = State()
+
 class ChallengeSubmission(StatesGroup):
     awaiting_submission = State()
 

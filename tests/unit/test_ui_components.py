@@ -9,6 +9,9 @@ from bot.ui.keyboards import (
     main_menu_keyboard,
     onboarding_keyboard,
     retry_keyboard,
+    roadmap_node_keyboard,
+    roadmap_overview_keyboard,
+    roadmap_setup_keyboard,
 )
 from bot.ui.messages import (
     MAX_MESSAGE_LENGTH,
@@ -17,7 +20,11 @@ from bot.ui.messages import (
     format_language_confirmation,
     format_onboarding_prompt,
     format_profile,
+    format_roadmap_node,
+    format_roadmap_overview,
+    format_roadmap_setup,
 )
+from bot.roadmap_templates import get_template
 
 
 class UIComponentTests(unittest.TestCase):
@@ -25,10 +32,65 @@ class UIComponentTests(unittest.TestCase):
         markup = main_menu_keyboard()
         labels = [button.text for row in markup.keyboard for button in row]
 
-        self.assertEqual(len(labels), 8)
+        self.assertEqual(len(labels), 9)
         self.assertIn("🔥 چالش روز", labels)
         self.assertIn("📨 ارسال راه‌حل", labels)
         self.assertIn("❔ راهنما", labels)
+        self.assertIn("🧭 مسیر یادگیری", labels)
+
+    def test_roadmap_setup_and_node_keyboards_expose_safe_actions(self):
+        template = get_template("django_backend")
+        setup = roadmap_setup_keyboard(template, {"python_fundamentals"})
+        setup_callbacks = [button.callback_data for row in setup.inline_keyboard for button in row]
+        self.assertIn("roadmap:skill:python_fundamentals", setup_callbacks)
+        self.assertIn("roadmap:generate", setup_callbacks)
+
+        node = SimpleNamespace(pk=5, status="available")
+        details = roadmap_node_keyboard(12, node)
+        detail_callbacks = [button.callback_data for row in details.inline_keyboard for button in row]
+        self.assertEqual(detail_callbacks, ["roadmap:start:12:5", "roadmap:overview:12"])
+
+    def test_roadmap_messages_escape_dynamic_content_and_remain_compact(self):
+        template = get_template("python_general")
+        setup = format_roadmap_setup(template, {"python_fundamentals"})
+        self.assertIn("Python fundamentals", setup)
+        roadmap = SimpleNamespace(target_role="<Backend>")
+        node = SimpleNamespace(
+            pk=4,
+            title="<Django>",
+            description="<unsafe & text>",
+            objectives=["Build an API"],
+            prerequisites=SimpleNamespace(all=lambda: []),
+            difficulty="medium",
+            status="available",
+        )
+        overview = format_roadmap_overview(roadmap, [node])
+        detail = format_roadmap_node(node)
+        self.assertIn("&lt;Backend&gt;", overview)
+        self.assertIn("&lt;Django&gt;", detail)
+        self.assertIn("&lt;unsafe &amp; text&gt;", detail)
+        self.assertLess(len(overview), MAX_MESSAGE_LENGTH)
+        self.assertLess(len(detail), MAX_MESSAGE_LENGTH)
+
+    def test_challenge_message_includes_escaped_roadmap_stage_when_linked(self):
+        challenge = format_challenge(
+            {
+                "title": "API work",
+                "description": "Build an endpoint.",
+                "difficulty": "medium",
+                "roadmap_node": {"title": "<Django APIs>"},
+            },
+            SimpleNamespace(experience_level="mid", primary_language="Python"),
+        )
+        self.assertIn("مرحلهٔ مسیر: &lt;Django APIs&gt;", challenge)
+
+    def test_roadmap_overview_keyboard_paginates_node_details(self):
+        nodes = [SimpleNamespace(pk=index, title=f"Skill {index}", status="locked") for index in range(7)]
+        markup = roadmap_overview_keyboard(9, nodes, offset=5)
+        callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
+        self.assertIn("roadmap:node:9:5", callbacks)
+        self.assertIn("roadmap:node:9:6", callbacks)
+        self.assertIn("roadmap:page:9:0", callbacks)
 
     def test_onboarding_keyboard_offers_back_and_cancel_for_later_steps(self):
         markup = onboarding_keyboard("goal")

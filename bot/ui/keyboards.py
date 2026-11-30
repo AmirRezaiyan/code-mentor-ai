@@ -14,6 +14,7 @@ PROFILE_BUTTON = "👤 پروفایل من"
 ADVICE_BUTTON = "🧠 راهنمای برنامه‌نویسی"
 GITHUB_BUTTON = "🔎 توضیح مخزن"
 DEBUG_BUTTON = "🛠 دستیار دیباگ"
+ROADMAP_BUTTON = "🧭 مسیر یادگیری"
 HELP_BUTTON = "❔ راهنما"
 CANCEL_BUTTON = "لغو عملیات"
 BACK_BUTTON = "بازگشت"
@@ -27,6 +28,7 @@ MENU_BUTTONS = frozenset({
     ADVICE_BUTTON,
     GITHUB_BUTTON,
     DEBUG_BUTTON,
+    ROADMAP_BUTTON,
     HELP_BUTTON,
 })
 
@@ -36,6 +38,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text=DAILY_CHALLENGE_BUTTON), KeyboardButton(text=SUBMIT_SOLUTION_BUTTON)],
             [KeyboardButton(text=PROGRESS_BUTTON), KeyboardButton(text=PROFILE_BUTTON)],
+            [KeyboardButton(text=ROADMAP_BUTTON)],
             [KeyboardButton(text=ADVICE_BUTTON), KeyboardButton(text=GITHUB_BUTTON)],
             [KeyboardButton(text=DEBUG_BUTTON), KeyboardButton(text=HELP_BUTTON)],
         ],
@@ -156,5 +159,72 @@ def profile_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [InlineKeyboardButton(text="✏️ ویرایش پروفایل", callback_data="profile:edit")]
+        ]
+    )
+
+
+def roadmap_setup_keyboard(template, selected_skill_keys: set[str]) -> InlineKeyboardMarkup:
+    from bot.roadmap_templates import SKILLS
+
+    rows = []
+    buttons = []
+    for node in template.nodes:
+        skill = SKILLS[node.skill_key]
+        marker = "✅ " if node.skill_key in selected_skill_keys else "▫️ "
+        buttons.append(
+            InlineKeyboardButton(
+                text=(marker + skill.name)[:60],
+                callback_data=f"roadmap:skill:{node.skill_key}",
+            )
+        )
+        if len(buttons) == 2:
+            rows.append(buttons)
+            buttons = []
+    if buttons:
+        rows.append(buttons)
+    rows.extend(
+        [
+            [InlineKeyboardButton(text="✅ تأیید مهارت‌ها و ساخت مسیر", callback_data="roadmap:generate")],
+            [InlineKeyboardButton(text="لغو", callback_data="roadmap:cancel_setup")],
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def roadmap_overview_keyboard(roadmap_id: int, nodes, offset: int = 0, page_size: int = 5) -> InlineKeyboardMarkup:
+    status_icons = {"locked": "🔒", "available": "◯", "in_progress": "▶", "completed": "✓"}
+    rows = [
+        [InlineKeyboardButton(
+            text=f"{status_icons.get(node.status, '•')} {node.title}"[:60],
+            callback_data=f"roadmap:node:{roadmap_id}:{node.pk}",
+        )]
+        for node in nodes[offset:offset + page_size]
+    ]
+    navigation = []
+    if offset > 0:
+        navigation.append(InlineKeyboardButton(text="‹ قبلی", callback_data=f"roadmap:page:{roadmap_id}:{max(0, offset - page_size)}"))
+    if offset + page_size < len(nodes):
+        navigation.append(InlineKeyboardButton(text="بعدی ›", callback_data=f"roadmap:page:{roadmap_id}:{offset + page_size}"))
+    if navigation:
+        rows.append(navigation)
+    rows.append([InlineKeyboardButton(text="🔄 به‌روزرسانی مسیر", callback_data=f"roadmap:update:{roadmap_id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def roadmap_node_keyboard(roadmap_id: int, node) -> InlineKeyboardMarkup:
+    rows = []
+    if node.status == "available":
+        rows.append([InlineKeyboardButton(text="شروع این مرحله", callback_data=f"roadmap:start:{roadmap_id}:{node.pk}")])
+    elif node.status == "in_progress":
+        rows.append([InlineKeyboardButton(text="تکمیل این مرحله", callback_data=f"roadmap:complete:{roadmap_id}:{node.pk}")])
+    rows.append([InlineKeyboardButton(text="بازگشت به مسیر", callback_data=f"roadmap:overview:{roadmap_id}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def roadmap_update_confirmation_keyboard(roadmap_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="بله، مهارت‌ها را مرور می‌کنم", callback_data=f"roadmap:confirm_update:{roadmap_id}")],
+            [InlineKeyboardButton(text="انصراف", callback_data=f"roadmap:overview:{roadmap_id}")],
         ]
     )

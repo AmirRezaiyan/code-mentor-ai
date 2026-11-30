@@ -38,12 +38,16 @@ def format_challenge(challenge: Mapping[str, Any], user: Any) -> str:
     language = getattr(user, "primary_language", None) or "ثبت‌نشده"
     hint = challenge.get("hint")
     hint_status = "راهنما آماده است؛ از دکمهٔ پایین استفاده کن." if hint else "برای این چالش راهنمایی ثبت نشده است."
+    roadmap_node = challenge.get("roadmap_node")
+    roadmap_line = ""
+    if isinstance(roadmap_node, Mapping):
+        roadmap_line = f"\nمرحلهٔ مسیر: {escape_html(roadmap_node.get('title') or 'مرحلهٔ یادگیری', 180)}\n"
     return (
         "<b>🎯 چالش روز</b>\n\n"
         f"<b>{escape_html(challenge.get('title') or 'چالش برنامه‌نویسی', 300)}</b>\n\n"
         f"{escape_html(challenge.get('description') or 'توضیحی برای این چالش ثبت نشده است.', 2500)}\n\n"
         f"تجربه: {escape_html(experience, 60)}  |  سختی چالش: {escape_html(difficulty, 60)}\n"
-        f"زبان: {escape_html(language, 100)}\n\n"
+        f"زبان: {escape_html(language, 100)}{roadmap_line}\n"
         f"{hint_status}\n"
         "برای بررسی راه‌حل، از دکمهٔ «ارسال راه‌حل» استفاده کن یا /challenge_done را بزن."
     )
@@ -157,3 +161,61 @@ def format_submission_feedback(
 
 def format_result(title: str, body: str, limit: int = 3600) -> str:
     return f"<b>{escape_html(title, 200)}</b>\n\n{escape_html(body, limit)}"
+
+
+def format_roadmap_setup(template, selected_skill_keys: set[str]) -> str:
+    from bot.roadmap_templates import SKILLS
+
+    selected = [SKILLS[key].name for key in selected_skill_keys if key in SKILLS]
+    known = ", ".join(escape_html(name, 100) for name in selected) or "هیچ مهارتی انتخاب نشده"
+    return (
+        "<b>🧭 ساخت مسیر یادگیری</b>\n\n"
+        f"هدف: {escape_html(template.target_role, 200)}\n"
+        "مهارت‌هایی را که از قبل بلدی انتخاب کن. برای تأیید یک مهارت، پیش‌نیازهایش را هم انتخاب کن.\n"
+        "فقط انتخاب‌های تأییدشدهٔ خودت به‌عنوان پیشرفت ثبت می‌شوند.\n\n"
+        f"انتخاب‌شده: {known}"
+    )
+
+
+def format_roadmap_overview(roadmap, nodes) -> str:
+    nodes = list(nodes)
+    total = len(nodes)
+    completed = sum(node.status == "completed" for node in nodes)
+    percentage = round(completed * 100 / total) if total else 0
+    current = next((node for node in nodes if node.status == "in_progress"), None)
+    next_node = next((node for node in nodes if node.status == "available"), None)
+    remaining = max(0, total - completed)
+    current_text = escape_html(current.title, 180) if current else "هنوز مرحله‌ای شروع نشده"
+    next_text = escape_html(next_node.title, 180) if next_node else "مرحلهٔ تازه‌ای باز نیست"
+    return (
+        "<b>🧭 مسیر یادگیری</b>\n\n"
+        f"هدف: {escape_html(roadmap.target_role, 300)}\n"
+        f"پیشرفت: {percentage}% ({completed} از {total} مرحله)\n"
+        f"مرحلهٔ فعلی: {current_text}\n"
+        f"مرحلهٔ بعدی: {next_text}\n"
+        f"باقی‌مانده: {remaining} مرحله\n\n"
+        "برای جزئیات، یکی از مرحله‌های فهرست را انتخاب کن."
+    )
+
+
+def format_roadmap_node(node) -> str:
+    status_labels = {
+        "locked": "قفل‌شده",
+        "available": "آمادهٔ شروع",
+        "in_progress": "در حال یادگیری",
+        "completed": "تکمیل‌شده",
+    }
+    skill_name = getattr(getattr(node, "skill", None), "name", None) or node.title
+    prerequisites = list(node.prerequisites.all())
+    prerequisite_text = ", ".join(escape_html(item.title, 120) for item in prerequisites) or "ندارد"
+    objectives = node.objectives or []
+    objective_text = "\n".join(f"• {escape_html(item, 300)}" for item in objectives[:4]) or "برای این مرحله هدفی ثبت نشده است."
+    difficulty = {"easy": "آسان", "medium": "متوسط", "hard": "دشوار"}.get(node.difficulty, "متوسط")
+    return (
+        f"<b>{escape_html(skill_name, 200)}</b>\n\n"
+        f"{escape_html(node.description, 1000)}\n\n"
+        f"<b>هدف‌های یادگیری</b>\n{objective_text}\n\n"
+        f"پیش‌نیازها: {prerequisite_text}\n"
+        f"سختی پیشنهادی: {difficulty}\n"
+        f"وضعیت: {status_labels.get(node.status, 'نامشخص')}"
+    )
