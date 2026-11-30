@@ -35,6 +35,135 @@ class BotUser(models.Model):
         return f"{self.telegram_id} ({self.username})"
 
 
+class LearningSkill(models.Model):
+    key = models.CharField(max_length=80, unique=True)
+    revision = models.PositiveIntegerField(default=1)
+    name = models.CharField(max_length=160)
+    description = models.TextField(blank=True)
+    category = models.CharField(max_length=40)
+    aliases = models.JSONField(default=list, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=("category", "is_active"))]
+        ordering = ("name", "id")
+
+    def __str__(self):
+        return self.name
+
+
+class BotUserSkill(models.Model):
+    PROFICIENCY_CHOICES = (
+        ("beginner", "Beginner"),
+        ("intermediate", "Intermediate"),
+        ("advanced", "Advanced"),
+    )
+    SOURCE_CHOICES = (
+        ("self_reported", "Self reported"),
+        ("roadmap_completed", "Roadmap completed"),
+    )
+
+    user = models.ForeignKey(BotUser, on_delete=models.CASCADE, related_name="known_skills")
+    skill = models.ForeignKey(LearningSkill, on_delete=models.PROTECT, related_name="learners")
+    proficiency = models.CharField(max_length=16, choices=PROFICIENCY_CHOICES, null=True, blank=True)
+    source = models.CharField(max_length=24, choices=SOURCE_CHOICES, default="self_reported")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("user", "skill"), name="unique_bot_user_skill"),
+        ]
+        indexes = [models.Index(fields=("user", "source"))]
+
+
+class LearningRoadmap(models.Model):
+    STATUS_CHOICES = (("active", "Active"), ("archived", "Archived"))
+
+    user = models.ForeignKey(BotUser, on_delete=models.CASCADE, related_name="learning_roadmaps")
+    target_role = models.CharField(max_length=300)
+    template_key = models.CharField(max_length=100)
+    template_version = models.PositiveIntegerField()
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="active")
+    profile_snapshot = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user",),
+                condition=Q(status="active"),
+                name="unique_active_roadmap_per_user",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("active", "archived")),
+                name="learningroadmap_valid_status",
+            ),
+        ]
+        indexes = [models.Index(fields=("user", "status"))]
+        ordering = ("-created_at", "-id")
+
+
+class RoadmapNode(models.Model):
+    STATUS_CHOICES = (
+        ("locked", "Locked"),
+        ("available", "Available"),
+        ("in_progress", "In progress"),
+        ("completed", "Completed"),
+    )
+
+    roadmap = models.ForeignKey(LearningRoadmap, on_delete=models.CASCADE, related_name="nodes")
+    skill = models.ForeignKey(
+        LearningSkill,
+        on_delete=models.SET_NULL,
+        related_name="roadmap_nodes",
+        null=True,
+        blank=True,
+    )
+    node_key = models.CharField(max_length=80)
+    skill_revision = models.PositiveIntegerField(default=1)
+    title = models.CharField(max_length=160)
+    description = models.TextField(blank=True)
+    objectives = models.JSONField(default=list, blank=True)
+    position = models.PositiveIntegerField()
+    difficulty = models.CharField(max_length=10, choices=DIFFICULTY_CHOICES, default="medium")
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default="locked")
+    completed_at = models.DateTimeField(null=True, blank=True)
+    prerequisites = models.ManyToManyField(
+        "self",
+        symmetrical=False,
+        related_name="dependents",
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("roadmap", "node_key"), name="unique_roadmap_node_key"),
+            models.UniqueConstraint(fields=("roadmap", "position"), name="unique_roadmap_node_position"),
+            models.CheckConstraint(
+                condition=Q(status__in=("locked", "available", "in_progress", "completed")),
+                name="roadmapnode_valid_status",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="completed", completed_at__isnull=False)
+                    | Q(status__in=("locked", "available", "in_progress"), completed_at__isnull=True)
+                ),
+                name="roadmapnode_completion_timestamp_matches_status",
+            ),
+        ]
+        indexes = [models.Index(fields=("roadmap", "status", "position"))]
+        ordering = ("position", "id")
+
+    def __str__(self):
+        return f"{self.title} ({self.status})"
+
+
 class ChallengeAttempt(models.Model):
     user = models.ForeignKey(BotUser, on_delete=models.CASCADE)
     score = models.IntegerField(null=True)
@@ -71,6 +200,13 @@ class SubmissionClaim(models.Model):
 
 class DailyChallenge(models.Model):
     user = models.ForeignKey("bot.BotUser", on_delete=models.CASCADE, related_name="daily_challenges")
+    roadmap_node = models.ForeignKey(
+        "bot.RoadmapNode",
+        on_delete=models.SET_NULL,
+        related_name="daily_challenges",
+        null=True,
+        blank=True,
+    )
     challenge_key = models.CharField(max_length=255, null=True, blank=True, db_index=True)
     title = models.CharField(max_length=400)
     description = models.TextField(null=True, blank=True)
