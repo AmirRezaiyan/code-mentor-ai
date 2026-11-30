@@ -316,6 +316,12 @@ async def handle_submission(message: Message, state: FSMContext):
         "increased": "عملکرد اخیرت عالی بوده است. چالش‌های بعدی دشوارتر خواهند بود.",
         "decreased": "با هم مبانی را تقویت می‌کنیم؛ چالش‌های بعدی کمی ساده‌تر خواهند بود تا با اطمینان بیشتری پیش بروی.",
     }.get(result.get("difficulty_change"), "")
+    roadmap_notice = (
+        "✅ مرحلهٔ مرتبط در مسیر یادگیری تکمیل شد. برای دیدن مرحلهٔ بعد /roadmap را بزن."
+        if result.get("roadmap_node_completed")
+        else ""
+    )
+    completion_notices = "\n\n".join(text for text in (roadmap_notice, difficulty_notice) if text)
 
     await state.clear()
 
@@ -323,7 +329,7 @@ async def handle_submission(message: Message, state: FSMContext):
         feedback_obj, used_local = await review_code_structured(user.id, dc.challenge_key, submission_text, user_level=user.experience_level or "junior")
         await update_progress(
             format_submission_feedback(feedback_obj, streak, used_local, score, reason)
-            + (f"\n\n{difficulty_notice}" if difficulty_notice else ""),
+            + (f"\n\n{completion_notices}" if completion_notices else ""),
             parse_mode="HTML",
         )
     except Exception:
@@ -331,7 +337,7 @@ async def handle_submission(message: Message, state: FSMContext):
         await update_progress(
             congrats_header
             + "⚠️ متأسفانه تولید بازخورد AI فعلاً ممکن نیست — بعداً تلاش کن."
-            + (f"\n\n{difficulty_notice}" if difficulty_notice else "")
+            + (f"\n\n{completion_notices}" if completion_notices else "")
         )
 
 

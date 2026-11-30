@@ -22,6 +22,10 @@ from bot.models import (
     ProcessedSubmissionEvent,
     SubmissionClaim,
 )
+from bot.services.roadmap_progress_service import (
+    complete_node_from_challenge,
+    get_next_roadmap_node_sync,
+)
 
 logger = logging.getLogger(__name__)
 _provider_manager = ProviderManager()  
@@ -37,6 +41,7 @@ def _build_challenge_prompt(
     date_str: str | None = None,
     seed: str | None = None,
     difficulty: str = "medium",
+    roadmap_node=None,
 ) -> str:
     """
     Build a prompt for the AI that includes:
@@ -50,6 +55,16 @@ def _build_challenge_prompt(
     if date_str is None:
         date_str = timezone.localdate().isoformat()
     seed_line = f"Seed: {seed}" if seed else ""
+    roadmap_context = ""
+    if roadmap_node is not None:
+        skill_name = getattr(getattr(roadmap_node, "skill", None), "name", None) or roadmap_node.title
+        objectives = getattr(roadmap_node, "objectives", None) or []
+        roadmap_context = textwrap.dedent(f"""
+            Current roadmap stage: {skill_name}
+            Stage description: {roadmap_node.description}
+            Learning objectives: {json.dumps(objectives, ensure_ascii=False)}
+            Keep the challenge focused on this stage. The user's Adaptive Difficulty setting above remains authoritative.
+        """).strip()
     prompt = textwrap.dedent(f"""
         You are a senior programming mentor. Produce a single short DAILY CHALLENGE for the user, in strict JSON format ONLY (no extra text).
         JSON keys: "title", "description", "hint", "difficulty".
@@ -63,6 +78,8 @@ def _build_challenge_prompt(
         Experience: {experience}
         Goal: {goal}
 
+        {roadmap_context}
+
         Date (use this to generate a unique challenge for that date): {date_str}
         {seed_line}
 
@@ -73,7 +90,7 @@ def _build_challenge_prompt(
 
 @sync_to_async
 def _get_existing_daily_challenge_sync(user: BotUser, date) -> Optional[DailyChallenge]:
-    return DailyChallenge.objects.filter(user=user, date=date).first()
+    return DailyChallenge.objects.filter(user=user, date=date).select_related("roadmap_node", "roadmap_node__skill").first()
 
 
 @sync_to_async
@@ -84,6 +101,8 @@ def _save_daily_challenge_sync(
     description: str,
     hint: str,
     difficulty: str,
+    *,
+    roadmap_node_id: int | None = None,
 ) -> DailyChallenge:
     """
     Create or return today's DailyChallenge for user in a race-safe way.
@@ -116,6 +135,7 @@ def _save_daily_challenge_sync(
                 description=description or "",
                 hint=hint or "",
                 difficulty=difficulty,
+                roadmap_node_id=roadmap_node_id,
                 challenge_key=slugify(title)[:120] if title else None
             )
             return obj
@@ -156,7 +176,7 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
         raise DailyChallengeUnavailable from exc
     if existing:
         logger.debug("Found existing DailyChallenge for user=%s date=%s", user.telegram_id, today)
-        return {
+        result = {
             "title": existing.title,
             "description": existing.description,
             "hint": existing.hint,
@@ -164,12 +184,23 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
             "date": existing.date,
             "difficulty": getattr(existing, "difficulty", difficulty),
         }
+        existing_node = getattr(existing, "roadmap_node", None)
+        if existing_node is not None:
+            result["roadmap_node"] = _roadmap_node_summary(existing_node)
+        return result
+
+    try:
+        roadmap_node = await sync_to_async(get_next_roadmap_node_sync)(user.id)
+    except Exception:
+        logger.exception("Could not load active roadmap node for user_id=%s", user.telegram_id)
+        roadmap_node = None
 
     prompt = _build_challenge_prompt(
         user,
         date_str=today.isoformat(),
         seed=f"user-{getattr(user,'id',user.telegram_id)}",
         difficulty=difficulty,
+        roadmap_node=roadmap_node,
     )
     logger.info("Generating daily challenge for user=%s date=%s", getattr(user, "telegram_id", "<unknown>"), today)
     try:
@@ -218,18 +249,39 @@ async def generate_and_get_daily_challenge(user: BotUser) -> Optional[Dict[str, 
     hint = hint.strip()[:500]
 
     try:
-        obj = await _save_daily_challenge_sync(user, today, title, description, hint, difficulty)
+        obj = await _save_daily_challenge_sync(
+            user,
+            today,
+            title,
+            description,
+            hint,
+            difficulty,
+            roadmap_node_id=getattr(roadmap_node, "pk", None),
+        )
     except Exception as exc:
         logger.exception("Could not save daily challenge for user_id=%s", user.telegram_id)
         raise DailyChallengeUnavailable from exc
     logger.info("Saved DailyChallenge id=%s user=%s date=%s", getattr(obj, "id", "<nil>"), getattr(user, "telegram_id", "<unknown>"), getattr(obj, "date", "<nil>"))
-    return {
+    result = {
         "title": obj.title,
         "description": obj.description,
         "hint": obj.hint,
         "challenge_key": obj.challenge_key,
         "date": obj.date,
         "difficulty": getattr(obj, "difficulty", difficulty),
+    }
+    if roadmap_node is not None and getattr(obj, "roadmap_node_id", None) == roadmap_node.pk:
+        result["roadmap_node"] = _roadmap_node_summary(roadmap_node)
+    return result
+
+
+def _roadmap_node_summary(node) -> Dict[str, Any]:
+    return {
+        "id": node.pk,
+        "title": getattr(getattr(node, "skill", None), "name", None) or node.title,
+        "description": node.description,
+        "objectives": node.objectives or [],
+        "status": node.status,
     }
 
 
@@ -519,6 +571,9 @@ def _finalize_submission_atomic(
         solved=True,
         evaluated_submissions=daily_challenge.failed_submission_count + 1,
     )
+    roadmap_node_completed = False
+    if daily_challenge.roadmap_node_id is not None:
+        roadmap_node_completed = complete_node_from_challenge(daily_challenge.roadmap_node_id, user_id)
     deleted, _ = SubmissionClaim.objects.filter(**claim_filter).delete()
     if deleted != 1:
         raise RuntimeError("Submission claim ownership changed during finalization.")
@@ -528,6 +583,8 @@ def _finalize_submission_atomic(
     }
     if difficulty_change is not None:
         result["difficulty_change"] = difficulty_change
+    if roadmap_node_completed:
+        result["roadmap_node_completed"] = True
     return result
 
 

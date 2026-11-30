@@ -1,9 +1,12 @@
 import json
 import unittest
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from asgiref.sync import sync_to_async
 from tests import support
+from bot.models import BotUser, DailyChallenge, LearningRoadmap, LearningSkill, RoadmapNode
 from bot.services import challenge_service
 
 
@@ -129,6 +132,55 @@ class DailyChallengeServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(challenge_service.DailyChallengeUnavailable):
             await challenge_service.generate_and_get_daily_challenge(self.user)
         save_mock.assert_not_awaited()
+
+    async def test_active_roadmap_stage_scopes_challenge_and_keeps_adaptive_difficulty(self):
+        user = await sync_to_async(BotUser.objects.create)(
+            telegram_id=uuid.uuid4().int % 9_000_000_000 + 1_000_000,
+            primary_language="Python",
+            experience_level="mid",
+            goal="Django backend developer",
+            adaptive_difficulty="hard",
+        )
+        skill = await sync_to_async(LearningSkill.objects.create)(
+            key=f"challenge_skill_{uuid.uuid4().hex[:12]}",
+            name="Django APIs",
+            category="framework",
+        )
+        roadmap = await sync_to_async(LearningRoadmap.objects.create)(
+            user=user,
+            target_role="Django backend developer",
+            template_key="django_backend",
+            template_version=1,
+        )
+        node = await sync_to_async(RoadmapNode.objects.create)(
+            roadmap=roadmap,
+            skill=skill,
+            node_key="django_api_stage",
+            title="Django APIs",
+            description="Build API endpoints.",
+            objectives=["Validate request data", "Enforce permissions"],
+            position=0,
+            difficulty="medium",
+            status="available",
+        )
+        generated = {"title": "API task", "description": "Build an endpoint.", "hint": "Validate input.", "difficulty": "hard"}
+        provider = patch.object(
+            challenge_service._provider_manager,
+            "generate_with_fallback",
+            AsyncMock(return_value=json.dumps(generated)),
+        )
+        provider_mock = provider.start()
+        self.addCleanup(provider.stop)
+
+        result = await challenge_service.generate_and_get_daily_challenge(user)
+
+        challenge = await sync_to_async(DailyChallenge.objects.get)(user=user)
+        prompt = provider_mock.await_args.args[0]
+        self.assertEqual(result["difficulty"], "hard")
+        self.assertEqual(result["roadmap_node"]["id"], node.pk)
+        self.assertEqual(challenge.roadmap_node_id, node.pk)
+        self.assertIn("Current roadmap stage: Django APIs", prompt)
+        self.assertIn("Validate request data", prompt)
 
 
 if __name__ == "__main__":

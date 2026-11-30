@@ -199,6 +199,29 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("چالش‌های بعدی دشوارتر", message.answers[-1])
 
+    async def test_successful_roadmap_challenge_notifies_completion(self):
+        database_mocks = self._start_database_mocks()
+        database_mocks[-1].return_value["roadmap_node_completed"] = True
+        verifier = patch.object(
+            submission,
+            "verify_submission",
+            AsyncMock(return_value={"ok": True, "score": 1, "reason": "complete"}),
+        )
+        reviewer = patch.object(
+            submission,
+            "review_code_structured",
+            AsyncMock(return_value=(self.feedback, False)),
+        )
+        verifier.start()
+        reviewer.start()
+        self.addCleanup(verifier.stop)
+        self.addCleanup(reviewer.stop)
+        message = FakeMessage(text="print('solution')")
+
+        await submission.handle_submission(message, self.state)
+
+        self.assertIn("مرحلهٔ مرتبط در مسیر یادگیری تکمیل شد", message.answers[-1])
+
     async def test_malformed_verification_result_releases_claim_without_finalizing(self):
         database_mocks = self._start_database_mocks()
         verifier = patch.object(submission, "verify_submission", AsyncMock(return_value={"ok": "false", "score": 0.4}))

@@ -13,7 +13,16 @@ from datetime import datetime, time, timedelta
 from tests import support
 from bot.adaptive_difficulty import apply_challenge_evaluation, get_recent_evaluation_scores
 from bot.handlers import submission
-from bot.models import BotUser, ChallengeAttempt, DailyChallenge, ProcessedSubmissionEvent, SubmissionClaim
+from bot.models import (
+    BotUser,
+    ChallengeAttempt,
+    DailyChallenge,
+    LearningRoadmap,
+    LearningSkill,
+    ProcessedSubmissionEvent,
+    RoadmapNode,
+    SubmissionClaim,
+)
 from bot.services import challenge_service
 from bot.services.challenge_service import acquire_submission_claim, release_submission_claim
 
@@ -130,6 +139,26 @@ class SubmissionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             title="Concurrency test",
             description="Return a fixed result",
         )
+        roadmap = await sync_to_async(LearningRoadmap.objects.create)(
+            user=user,
+            target_role="Concurrency test",
+            template_key="python_general",
+            template_version=1,
+        )
+        skill = await sync_to_async(LearningSkill.objects.create)(
+            key=f"race_skill_{uuid.uuid4().hex[:12]}",
+            name="Concurrency skill",
+            category="testing",
+        )
+        roadmap_node = await sync_to_async(RoadmapNode.objects.create)(
+            roadmap=roadmap,
+            skill=skill,
+            node_key="race_stage",
+            title="Concurrency stage",
+            position=0,
+            status="available",
+        )
+        await sync_to_async(DailyChallenge.objects.filter(user=user, date=today).update)(roadmap_node=roadmap_node)
         await sync_to_async(connections.close_all)()
         verifier_started = asyncio.Event()
         release_verifier = asyncio.Event()
@@ -151,6 +180,8 @@ class SubmissionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         attempt_count = await sync_to_async(ChallengeAttempt.objects.filter(user=user, date=today).count)()
         self.assertEqual(verifier.await_count, 1)
         self.assertEqual(attempt_count, 1)
+        completed_node = await sync_to_async(RoadmapNode.objects.get)(pk=roadmap_node.pk)
+        self.assertEqual(completed_node.status, "completed")
 
     async def test_repeated_delivery_of_rejected_message_is_counted_once(self):
         user_id = 700_000 + uuid.uuid4().int % 100_000_000
