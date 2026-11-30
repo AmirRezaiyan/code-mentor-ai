@@ -4,6 +4,7 @@ import logging
 import re
 from typing import Optional
 from urllib import request, error
+from urllib.parse import quote
 
 from asgiref.sync import sync_to_async
 
@@ -53,8 +54,8 @@ def _parse_github_repo(url: str) -> Optional[tuple[str, str]]:
 
 def _fetch_repo_metadata(owner: str, repo: str) -> dict:
     url = f"https://api.github.com/repos/{owner}/{repo}"
-    data = _http_get_json(url) or {}
-    return data
+    data = _http_get_json(url)
+    return data if isinstance(data, dict) else {}
 
 
 def _fetch_readme(owner: str, repo: str, branch: Optional[str]) -> Optional[str]:
@@ -67,7 +68,7 @@ def _fetch_readme(owner: str, repo: str, branch: Optional[str]) -> Optional[str]
         if not b or b in seen:
             continue
         seen.add(b)
-        raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{b}/README.md"
+        raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{quote(b, safe='')}/README.md"
         logger.debug("Trying README raw URL: %s", raw_url)
         txt = _http_get_text(raw_url, max_bytes=30000)
         if txt:
@@ -76,9 +77,9 @@ def _fetch_readme(owner: str, repo: str, branch: Optional[str]) -> Optional[str]
 
     url = f"https://api.github.com/repos/{owner}/{repo}/readme"
     if branch:
-        url += f"?ref={branch}"
+        url += f"?ref={quote(branch, safe='')}"
     data = _http_get_json(url)
-    if not data:
+    if not isinstance(data, dict) or not data:
         logger.debug("GitHub API readme endpoint returned no data for %s/%s", owner, repo)
         return None
     content = data.get("content")
@@ -98,6 +99,8 @@ def _list_top_level(owner: str, repo: str, branch: Optional[str]) -> list[str]:
     out: list[str] = []
     if isinstance(data, list):
         for item in data:
+            if not isinstance(item, dict):
+                continue
             t = item.get("type")
             p = item.get("path")
             if p:
@@ -144,14 +147,14 @@ def _pick_key_files(owner: str, repo: str, branch: Optional[str], entries: list[
     names = [e.split(": ", 1)[1] for e in entries if ": " in e]
     for c in candidates:
         if c in names:
-            url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch or 'main'}/{c}"
+            url = f"https://raw.githubusercontent.com/{owner}/{repo}/{quote(branch or 'main', safe='')}/{c}"
             txt = _http_get_text(url)
             if txt:
                 picks.append((c, txt))
     for prefix in ("bot", "src", "app"):
         if any(n == prefix for n in names):
             for fname in ("__init__.py", "bot.py", "views.py", "models.py"):
-                raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch or 'main'}/{prefix}/{fname}"
+                raw_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{quote(branch or 'main', safe='')}/{prefix}/{fname}"
                 txt = _http_get_text(raw_url)
                 if txt:
                     picks.append((f"{prefix}/{fname}", txt))

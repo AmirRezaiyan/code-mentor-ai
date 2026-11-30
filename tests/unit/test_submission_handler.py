@@ -16,6 +16,9 @@ class FakeState:
     async def get_data(self):
         return self.data
 
+    async def update_data(self, **kwargs):
+        self.data.update(kwargs)
+
     async def clear(self):
         self.cleared = True
 
@@ -333,6 +336,13 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.state.cleared)
         self.assertTrue(any("خطایی" in answer for answer in message.answers))
 
+    async def test_unsupported_submission_message_uses_submission_keyboard(self):
+        message = FakeMessage(text=None)
+
+        await submission.reject_unsupported_submission(message)
+
+        self.assertTrue(message.answers)
+
     async def test_cancel_command_clears_pending_submission(self):
         cancel = getattr(submission, "cancel_submission", None)
         self.assertIsNotNone(cancel, "submission handler should expose a dedicated cancel path")
@@ -342,6 +352,19 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(self.state.cleared)
         self.assertTrue(message.answers)
+
+    async def test_cancel_command_releases_pending_claim(self):
+        cancel = getattr(submission, "cancel_submission", None)
+        self.state.data["claim_token"] = "claimed-token"
+        message = FakeMessage(text="/cancel")
+
+        with patch.object(submission, "sync_to_async", self._sync_to_async), patch.object(
+            submission, "release_submission_claim"
+        ) as release:
+            await cancel(message, self.state)
+
+        release.assert_called_once_with(73, submission.timezone.localdate(), "claimed-token")
+        self.assertTrue(self.state.cleared)
 
     async def test_fsm_is_cleared_even_if_terminal_telegram_response_fails(self):
         self._start_database_mocks()

@@ -31,6 +31,9 @@ class FakeState:
     async def get_data(self):
         return {"challenge_key": "race-key"}
 
+    async def update_data(self, **kwargs):
+        return None
+
     async def clear(self):
         self.cleared = True
 

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import importlib
 from asgiref.sync import sync_to_async
@@ -104,5 +105,13 @@ async def call_gemini(prompt: str, preferred_model: str | None = None) -> str:
             logger.exception("Gemini generation failed: %s", exc)
             return f"⚠️ خطا در فراخوانی Gemini: {exc}"
 
-    result = await sync_to_async(_sync_call, thread_sensitive=False)()
+    timeout_seconds = getattr(settings, "AI_REQUEST_TIMEOUT", 12)
+    try:
+        result = await asyncio.wait_for(
+            sync_to_async(_sync_call, thread_sensitive=False)(),
+            timeout=timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Gemini generation timed out after %s seconds", timeout_seconds)
+        return "⚠️ Gemini request timed out."
     return result

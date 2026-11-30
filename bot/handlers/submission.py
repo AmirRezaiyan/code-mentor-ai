@@ -18,7 +18,7 @@ from bot.services.challenge_service import (
     release_submission_claim,
     verify_submission,
 )
-from bot.ui.keyboards import CANCEL_BUTTON, main_menu_keyboard
+from bot.ui.keyboards import CANCEL_BUTTON, main_menu_keyboard, submission_keyboard
 from bot.ui.messages import format_submission_feedback
 
 router = Router()
@@ -49,16 +49,28 @@ async def _read_document_text(message: Message) -> str | None:
         logger.exception("Failed to download/read document: %s", exc)
         return None
 
+async def _cancel_submission(message: Message, state: FSMContext):
+    data = await state.get_data()
+    claim_token = data.get("claim_token")
+    user_id = getattr(getattr(message, "from_user", None), "id", None)
+    if user_id is not None and claim_token:
+        try:
+            await sync_to_async(release_submission_claim)(user_id, timezone.localdate(), claim_token)
+        except Exception as exc:
+            logger.exception("Failed to release cancelled submission reservation: %s", exc)
+    await state.clear()
+
+
 @router.message(StateFilter(ChallengeSubmission.awaiting_submission), Command("cancel"))
 @router.message(StateFilter(ChallengeSubmission.awaiting_submission), F.text == CANCEL_BUTTON)
 async def cancel_submission(message: Message, state: FSMContext):
-    await state.clear()
+    await _cancel_submission(message, state)
     await message.answer("ارسال راه‌حل لغو شد.", reply_markup=main_menu_keyboard())
 
 
 @router.message(StateFilter(ChallengeSubmission.awaiting_submission), Command("menu", "help"))
 async def leave_submission_for_menu(message: Message, state: FSMContext):
-    await state.clear()
+    await _cancel_submission(message, state)
     await message.answer("ارسال راه‌حل لغو شد. اگر بعداً خواستی ادامه بدهی، /challenge_done را بزن.", reply_markup=main_menu_keyboard())
 
 
@@ -156,6 +168,8 @@ async def handle_submission(message: Message, state: FSMContext):
     if claim_token is None:
         await answer_and_clear("⏳ ارسال امروز در حال بررسی است. لطفاً کمی صبر کنید.")
         return
+
+    await state.update_data(claim_token=str(claim_token))
 
     async def release_claim():
         try:
