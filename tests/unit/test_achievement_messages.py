@@ -91,7 +91,7 @@ class LeaderboardMessageTests(unittest.TestCase):
 
         self.assertIn("۳۰ روز اخیر", rendered)
         self.assertIn("&lt;learner&gt;", rendered)
-        self.assertIn("نامت در جدول نمایش داده نمی‌شود", rendered)
+        self.assertIn("حساب تو فعلاً در جدول نمایش داده نمی‌شود", rendered)
         self.assertNotIn("<learner>", rendered)
         self.assertLess(len(rendered), MAX_MESSAGE_LENGTH)
 
