@@ -49,6 +49,16 @@ Use `/analytics` or the **📊 تحلیل یادگیری** menu entry for a read
 
 The report does not create or alter learning records. Mastery values are estimates from recorded assessments and reviews, not certifications; submitted project evidence is not independently verified.
 
+🏅 Achievements
+
+Use `/achievements` or the **🏅 دستاوردهای من** menu entry to unlock and review curated learning milestones. Awards cover completed daily challenges, historical practice streaks, accepted submissions, assessed skills, spaced-repetition recall, roadmap progress, and completed project workflows. Existing learning history is evaluated the first time a learner opens the achievement page, and each award is persisted once. Awards are permanent once earned.
+
+🏆 Opt-in Leaderboard
+
+Use `/leaderboard` or **🏆 جدول امتیازها** to view all-time and rolling 30-day rankings. Participation is private by default for every account, including existing users. A learner appears only after explicitly joining; they can leave at any time. Only opted-in accounts are listed. If an account has no Telegram username, the board uses a generic label rather than exposing its Telegram ID.
+
+Leaderboard scoring is deliberately narrow and deterministic: each successfully completed daily challenge is worth 10 points. The existing one-completion-per-user-per-day constraint prevents repeated same-day submissions from generating extra points. The leaderboard is a motivation feature, not a measure or certification of programming ability.
+
 🧭 Personalized Learning Roadmaps
 
 - Creates a persistent roadmap from curated Python and language-neutral developer templates.
@@ -205,6 +215,14 @@ Use `/review_skills` or the spaced-repetition menu entry to answer due skill que
 
 Use `/analytics` to review activity consistency, challenge completions, recorded submission outcomes, skill estimates, due reviews, and roadmap/project progress.
 
+9. Achievements
+
+Use `/achievements` to review newly unlocked awards and progress toward the next learning milestones. Existing history is considered when awards are first synchronized.
+
+10. Leaderboard
+
+Use `/leaderboard` to view all-time or 30-day rankings. Accounts are excluded unless their owners explicitly opt in; opting out removes them from the public board immediately.
+
 ---
 
 📱 Bot Commands
@@ -223,6 +241,8 @@ Command| Description
 "/review_skills"| Review due skills using spaced repetition
 "/skills"| View assessed strengths and practice needs
 "/analytics"| View a combined learning analytics report
+"/achievements"| View unlocked learning achievements and next milestones
+"/leaderboard"| View or manage opt-in leaderboard participation
 "/explain_github"| Analyze and explain a GitHub repository
 
 ---
@@ -340,6 +360,7 @@ Stores user information and learning preferences.
 - Experience level
 - Learning goal
 - Account timestamps
+- Leaderboard visibility preference (opt-in; disabled by default)
 
 "DailyChallenge"
 
@@ -385,6 +406,8 @@ Store the canonical skill catalog, user-confirmed skills, versioned roadmap snap
 
 `UserSkillProgress` also stores each skill's review interval, repetition count, ease factor, next due date, and last reviewed question. `SkillReviewRun` stores resumable spaced-repetition sessions separately from assessment history.
 
+`UserAchievement` stores each user's one-time achievement awards and the progress snapshot at unlock time. Achievement definitions remain curated in application code. Existing users are not made visible on the leaderboard by the migration; the new `leaderboard_opt_in` setting defaults to false.
+
 🧭 Roadmap Templates, AI, and Operations
 
 Roadmap templates are maintained in `bot/roadmap_templates.py`. Template keys and skill keys are stable identifiers: increment a template version for path changes, and increment a skill revision (or use a new key) if its meaning changes. Completion carries over only when the stable key and revision match. The registry validates node uniqueness, skill references, prerequisites, difficulty values, and dependency cycles. Run `py -m unittest tests.unit.test_roadmap_templates -v` when editing templates.
@@ -405,6 +428,7 @@ code-mentor-ai/
 |   |   |-- gemini.py
 |   |   `-- providers.py
 |   |-- handlers/
+|   |   |-- achievements.py
 |   |   |-- advice.py
 |   |   |-- challenge_done.py
 |   |   |-- daily_challenge.py
@@ -421,6 +445,7 @@ code-mentor-ai/
 |   |       `-- runbot.py
 |   |-- migrations/
 |   |-- services/
+|   |   |-- achievements_service.py
 |   |   |-- advice_data.py
 |   |   |-- advice_service.py
 |   |   |-- ai_code_review_prompt.py
@@ -474,6 +499,7 @@ The application includes mechanisms intended to improve reliability:
 - Fallback AI provider behavior.
 - Local code review fallback when structured AI feedback cannot be processed.
 - Database uniqueness constraints for daily user records.
+- Unique per-user achievement awards and private-by-default leaderboard participation.
 - Transaction handling for race-sensitive challenge creation.
 - Input handling for code submissions and repository URLs.
 
@@ -501,7 +527,6 @@ Potential future directions include:
 - More AI provider integrations.
 - Expanded challenge categories and difficulty levels.
 - Longer-term goal tracking and exportable analytics reports.
-- Achievement and leaderboard systems.
 - Scheduled challenge delivery and reminders.
 - Improved automated testing.
 - Web-based learning dashboard.
