@@ -9,7 +9,7 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from tests import support
-from bot.models import BotUser, DailyChallenge, ProcessedSubmissionEvent, SkillAssessment
+from bot.models import BotUser, DailyChallenge, LearningPointEvent, ProcessedSubmissionEvent, SkillAssessment
 from bot.services.ai_limits import MAX_AI_SUBMISSION_CHARS
 from bot.services import code_review_service
 from bot.services.ai_code_review_prompt import build_code_review_prompt
@@ -77,6 +77,12 @@ class CodeReviewServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(assessments), 1)
         self.assertEqual(assessments[0].submission_event_id, event.pk)
+        reward = await sync_to_async(LearningPointEvent.objects.get)(
+            user=self.user,
+            event_type="challenge_code_review",
+            source_key=str(feedback.pk),
+        )
+        self.assertEqual(reward.points, 3)
 
 
     async def test_code_review_prompt_has_a_fixed_size_and_marks_truncated_code(self):

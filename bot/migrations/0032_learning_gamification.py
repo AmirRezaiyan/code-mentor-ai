@@ -46,7 +46,12 @@ def backfill_learning_points(apps, schema_editor):
     ).iterator(chunk_size=200):
         answers = item.answers if isinstance(item.answers, dict) else {}
         for position, answer in answers.items():
-            if isinstance(answer, dict) and isinstance(answer.get("answer"), str):
+            if (
+                isinstance(answer, dict)
+                and isinstance(answer.get("skill_key"), str)
+                and isinstance(answer.get("question_id"), str)
+                and isinstance(answer.get("answer"), str)
+            ):
                 add(item.user_id, "skill_review_answered", f"{item.pk}:{position}", 2, item.updated_at)
 
     RoadmapNode = apps.get_model("bot", "RoadmapNode")

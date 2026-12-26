@@ -50,11 +50,6 @@ class FakeModel:
         self.objects = FakeQuery(rows)
 
 
-class FakeEventModel:
-    def __init__(self):
-        self.objects = FakeEventManager()
-
-
 class FakeApps:
     def __init__(self, models):
         self.models = models
@@ -76,7 +71,8 @@ class LearningGamificationMigrationTests(unittest.TestCase):
         code_feedback_time = datetime(2026, 12, 7, 16, 0, tzinfo=timezone.utc)
         review_code_time = datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc)
 
-        event_model = FakeEventModel()
+        event_manager = FakeEventManager()
+        event_model = type("FakeEventModel", (FakeEvent,), {"objects": event_manager})
         apps = FakeApps({
             "LearningPointEvent": event_model,
             "ChallengeAttempt": FakeModel([
@@ -122,7 +118,7 @@ class LearningGamificationMigrationTests(unittest.TestCase):
             schema_editor=SimpleNamespace(connection=SimpleNamespace(alias="default")),
         )
 
-        events = event_model.objects.created
+        events = event_manager.created
         by_source = {(item.event_type, item.source_key): item for item in events}
         expected = {
             ("challenge_completed", "1"): (10, challenge_time),

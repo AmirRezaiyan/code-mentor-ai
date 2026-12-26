@@ -9,6 +9,7 @@ from bot.models import (
     DailyChallenge,
     LearningRoadmap,
     LearningSkill,
+    LearningPointEvent,
     RoadmapNode,
     SubmissionClaim,
 )
@@ -73,6 +74,11 @@ class RoadmapChallengeFinalizationTests(unittest.TestCase):
         self.assertTrue(result["roadmap_node_completed"])
         self.assertEqual(self.node.status, "completed")
         self.assertEqual(ChallengeAttempt.objects.filter(user=self.user, date=self.today).count(), 1)
+        rewards = list(LearningPointEvent.objects.filter(user=self.user).values_list("event_type", "points"))
+        self.assertCountEqual(
+            rewards,
+            [("challenge_completed", 10), ("roadmap_node_completed", 10)],
+        )
         self.user.refresh_from_db()
         self.assertEqual(self.user.adaptive_difficulty, "medium")
 
@@ -90,6 +96,7 @@ class RoadmapChallengeFinalizationTests(unittest.TestCase):
         self.assertTrue(result["recorded"])
         self.assertEqual(self.node.status, "available")
         self.assertFalse(ChallengeAttempt.objects.filter(user=self.user, date=self.today).exists())
+        self.assertFalse(LearningPointEvent.objects.filter(user=self.user).exists())
 
     def test_unlinked_success_preserves_attempt_behavior(self):
         self.challenge.roadmap_node = None
@@ -108,6 +115,8 @@ class RoadmapChallengeFinalizationTests(unittest.TestCase):
         self.assertNotIn("roadmap_node_completed", result)
         self.assertEqual(self.node.status, "available")
         self.assertEqual(ChallengeAttempt.objects.filter(user=self.user, date=self.today).count(), 1)
+        rewards = list(LearningPointEvent.objects.filter(user=self.user).values_list("event_type", "points"))
+        self.assertEqual(rewards, [("challenge_completed", 10)])
 
 
 if __name__ == "__main__":
