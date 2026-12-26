@@ -228,6 +228,11 @@ class AchievementsServiceTests(TestCase):
 
 class LeaderboardServiceTests(TestCase):
     def setUp(self):
+        # The repository's shared in-memory test database is also used by
+        # IsolatedAsyncioTestCase suites, which do not wrap tests in transactions.
+        # Temporarily clear leftover opt-ins so each leaderboard test has a
+        # deterministic participant set; Django TestCase rolls this back.
+        BotUser.objects.filter(leaderboard_opt_in=True).update(leaderboard_opt_in=False)
         self.today = timezone.localdate()
         self.owner = self._user("owner")
         self.first = self._user("first")

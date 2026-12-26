@@ -63,7 +63,7 @@ class AchievementHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(user.leaderboard_opt_in)
         self.assertEqual(len(message.answers), 1)
         rendered, options = message.answers[0]
-        self.assertIn("نامت در جدول نمایش داده نمی‌شود", rendered)
+        self.assertIn("حساب تو فعلاً در جدول نمایش داده نمی‌شود", rendered)
         self.assertEqual(options["parse_mode"], "HTML")
         self.assertIsNotNone(options["reply_markup"])
 
@@ -92,7 +92,7 @@ class AchievementHandlerTests(unittest.IsolatedAsyncioTestCase):
         user = await sync_to_async(BotUser.objects.get)(telegram_id=self.telegram_id)
         self.assertFalse(user.leaderboard_opt_in)
         self.assertEqual(len(message.edits), 1)
-        self.assertIn("نامت در جدول نمایش داده نمی‌شود", message.edits[0][0])
+        self.assertIn("حساب تو فعلاً در جدول نمایش داده نمی‌شود", message.edits[0][0])
         self.assertIn("۳۰ روز اخیر", message.edits[0][0])
 
     async def test_invalid_callback_cannot_change_leaderboard_visibility(self):
