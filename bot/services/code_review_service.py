@@ -325,6 +325,8 @@ async def review_code_structured(
             suggestions=suggestions,
             skill_gaps=skill_gaps,
         )
+        from bot.services.learning_gamification_service import record_learning_event_sync
+        record_learning_event_sync(user.pk, "challenge_code_review", str(fb.pk))
         if skill_gaps:
             from bot.services.skill_progress_service import record_skill_assessments_sync
             record_skill_assessments_sync(

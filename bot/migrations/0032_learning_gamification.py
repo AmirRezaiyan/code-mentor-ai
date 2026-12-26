@@ -67,6 +67,12 @@ def backfill_learning_points(apps, schema_editor):
     ).iterator(chunk_size=500):
         add(item.user_id, "project_completed", item.pk, 25, item.completed_at)
 
+    CodeFeedback = apps.get_model("bot", "CodeFeedback")
+    for item in CodeFeedback.objects.using(alias).only(
+        "id", "user_id", "created_at"
+    ).iterator(chunk_size=500):
+        add(item.user_id, "challenge_code_review", item.pk, 3, item.created_at)
+
     StandaloneCodeReview = apps.get_model("bot", "StandaloneCodeReview")
     for item in StandaloneCodeReview.objects.using(alias).only(
         "id", "user_id", "created_at"

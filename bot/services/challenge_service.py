@@ -377,8 +377,6 @@ def record_challenge_done_and_compute_streak(telegram_id: int, challenge_key: Op
         streak = _compute_streak_sync(user, upto_date=today)
         return {"created": False, "streak": streak}
 
-    from bot.services.learning_gamification_service import record_learning_event_sync
-    record_learning_event_sync(user.pk, "challenge_completed", str(attempt.pk))
     streak = _compute_streak_sync(user, upto_date=today)
     return {"created": True, "streak": streak}
 
