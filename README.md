@@ -49,6 +49,24 @@ Use `/analytics` or the **📊 تحلیل یادگیری** menu entry for a read
 
 The report does not create or alter learning records. Mastery values are estimates from recorded assessments and reviews, not certifications; submitted project evidence is not independently verified.
 
+🏅 Learning Achievements & Points
+
+Use `/achievements` or the **🏅 دستاوردهای من** menu entry to review points and milestones earned through recorded learning activity.
+
+- Points are assigned by the server to completed challenges, completed skill assessments, answered spaced-repetition questions, completed roadmap nodes, completed project milestones/projects, and saved standalone code reviews.
+- Each reward is tied to a unique source record, so retries and duplicate Telegram callbacks cannot award the same event twice.
+- Achievement badges are unlocked from authoritative learning history, including activity that existed before this feature was introduced.
+- The score is a record of activity, not a measure of a developer's real-world ability or a certificate.
+
+🏆 Privacy-Aware Leaderboards
+
+Use `/leaderboard` or the **🏆 جدول رتبه‌بندی** menu entry to view monthly or all-time rankings.
+
+- Public display is disabled by default. A learner must explicitly opt in before their Telegram username can appear.
+- Users can disable public display at any time; their name is removed from subsequent leaderboard results.
+- Only opted-in users are listed. Private profile details and Telegram IDs are never shown.
+- Monthly scores use the timestamp of each recorded reward event; historical rewards retain their original activity time.
+
 🧭 Personalized Learning Roadmaps
 
 - Creates a persistent roadmap from curated Python and language-neutral developer templates.
@@ -158,7 +176,7 @@ SQLite Database
 Main Components
 
 - Handlers: Process Telegram commands, messages, and user interactions.
-- Services: Implement challenge generation, code review, advice, repository analysis, progress tracking, and read-only learning analytics.
+- Services: Implement challenge generation, code review, advice, repository analysis, progress tracking, read-only learning analytics, and idempotent gamification rewards.
 - Roadmap services: Validate curated skill graphs, personalize roadmaps through the shared AI provider manager, and track prerequisite-aware progress.
 - AI Layer: Provides an abstraction for AI integrations and fallback behavior.
 - Models: Store user profiles, daily challenges, challenge attempts, and code review feedback.
@@ -205,6 +223,10 @@ Use `/review_skills` or the spaced-repetition menu entry to answer due skill que
 
 Use `/analytics` to review activity consistency, challenge completions, recorded submission outcomes, skill estimates, due reviews, and roadmap/project progress.
 
+9. Achievements & Leaderboards
+
+Use `/achievements` to inspect earned badges and the next goals. Use `/leaderboard` to view monthly or all-time rankings; public display requires explicit opt-in and can be disabled at any time.
+
 ---
 
 📱 Bot Commands
@@ -223,6 +245,8 @@ Command| Description
 "/review_skills"| Review due skills using spaced repetition
 "/skills"| View assessed strengths and practice needs
 "/analytics"| View a combined learning analytics report
+"/achievements"| View earned badges and learning points
+"/leaderboard"| View monthly and all-time opt-in rankings
 "/explain_github"| Analyze and explain a GitHub repository
 
 ---
@@ -383,6 +407,10 @@ Stores code review results.
 
 Store the canonical skill catalog, user-confirmed skills, versioned roadmap snapshots, prerequisite edges, and stage progress. Daily challenges may link to a roadmap node; existing challenges remain unlinked and valid.
 
+"LearningPointEvent" and "UserAchievement"
+
+Store immutable, idempotent point events and one-time achievement unlocks. "BotUser.leaderboard_public" records the learner's explicit choice to appear in public leaderboard results; it defaults to false.
+
 `UserSkillProgress` also stores each skill's review interval, repetition count, ease factor, next due date, and last reviewed question. `SkillReviewRun` stores resumable spaced-repetition sessions separately from assessment history.
 
 🧭 Roadmap Templates, AI, and Operations
@@ -501,7 +529,7 @@ Potential future directions include:
 - More AI provider integrations.
 - Expanded challenge categories and difficulty levels.
 - Longer-term goal tracking and exportable analytics reports.
-- Achievement and leaderboard systems.
+- Longer-term goal tracking and exportable analytics reports.
 - Scheduled challenge delivery and reminders.
 - Improved automated testing.
 - Web-based learning dashboard.
