@@ -94,7 +94,7 @@ class Migration(migrations.Migration):
                 ("event_type", models.CharField(max_length=40)),
                 ("source_key", models.CharField(max_length=120)),
                 ("points", models.PositiveIntegerField()),
-                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("created_at", models.DateTimeField(default=timezone.now, editable=False)),
                 ("user", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="learning_point_events", to="bot.botuser")),
             ],
             options={

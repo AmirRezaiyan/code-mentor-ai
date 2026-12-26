@@ -581,7 +581,7 @@ class LearningPointEvent(models.Model):
     event_type = models.CharField(max_length=40)
     source_key = models.CharField(max_length=120)
     points = models.PositiveIntegerField()
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
 
     class Meta:
         ordering = ("-created_at", "-id")
