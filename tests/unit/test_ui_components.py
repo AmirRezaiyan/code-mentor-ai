@@ -3,11 +3,14 @@ from types import SimpleNamespace
 
 from bot.ui.keyboards import (
     challenge_keyboard,
+    ACHIEVEMENTS_BUTTON,
+    LEADERBOARD_BUTTON,
     ANALYTICS_BUTTON,
     experience_keyboard,
     goal_clarification_keyboard,
     goal_retry_keyboard,
     main_menu_keyboard,
+    leaderboard_keyboard,
     onboarding_keyboard,
     retry_keyboard,
     roadmap_node_keyboard,
@@ -35,17 +38,40 @@ class UIComponentTests(unittest.TestCase):
         markup = main_menu_keyboard()
         labels = [button.text for row in markup.keyboard for button in row]
 
-        self.assertEqual(len(labels), 15)
+        self.assertEqual(len(labels), 17)
         self.assertIn("🔥 چالش روز", labels)
         self.assertIn("📨 ارسال راه‌حل", labels)
         self.assertIn("❔ راهنما", labels)
         self.assertIn(ANALYTICS_BUTTON, labels)
+        self.assertIn(ACHIEVEMENTS_BUTTON, labels)
+        self.assertIn(LEADERBOARD_BUTTON, labels)
         self.assertIn("🧭 مسیر یادگیری", labels)
         self.assertIn("📊 مهارت‌ها و نقاط ضعف", labels)
         self.assertIn("🧪 بررسی کد", labels)
         self.assertIn("🎯 سنجش مهارت", labels)
         self.assertIn("🔁 مرور مهارت‌ها", labels)
         self.assertIn("🧱 پروژه‌های عملی", labels)
+
+    def test_leaderboard_keyboard_requires_explicit_opt_in_and_supports_periods(self):
+        private_markup = leaderboard_keyboard(period="all", opted_in=False)
+        private_callbacks = [
+            button.callback_data
+            for row in private_markup.inline_keyboard
+            for button in row
+        ]
+        self.assertIn("leaderboard:period:all", private_callbacks)
+        self.assertIn("leaderboard:period:30d", private_callbacks)
+        self.assertIn("leaderboard:join:all", private_callbacks)
+        self.assertNotIn("leaderboard:leave:all", private_callbacks)
+
+        public_markup = leaderboard_keyboard(period="30d", opted_in=True)
+        public_callbacks = [
+            button.callback_data
+            for row in public_markup.inline_keyboard
+            for button in row
+        ]
+        self.assertIn("leaderboard:leave:30d", public_callbacks)
+        self.assertNotIn("leaderboard:join:30d", public_callbacks)
 
     def test_roadmap_setup_and_node_keyboards_expose_safe_actions(self):
         template = get_template("django_backend")

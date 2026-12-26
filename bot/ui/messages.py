@@ -792,3 +792,156 @@ def format_learning_analytics(report: Mapping[str, Any] | None) -> str:
         lines.extend(["", "<b>پیشنهاد بعدی</b>", *insights[:2]])
 
     return "\n".join(lines)
+
+
+def format_achievements_report(report: Mapping[str, Any] | None) -> str:
+    """Render the learner's unlocked awards and next milestones safely."""
+    if report is None:
+        return (
+            "<b>🏅 دستاوردهای من</b>\\n\\n"
+            "برای دیدن دستاوردها، ابتدا با /start پروفایلت را ایجاد کن."
+        )
+
+    items = report.get("items") if isinstance(report.get("items"), list) else []
+    unlocked_count = report.get("unlocked_count", 0)
+    total_count = report.get("total_count", len(items))
+    if isinstance(unlocked_count, bool) or not isinstance(unlocked_count, int):
+        unlocked_count = 0
+    if isinstance(total_count, bool) or not isinstance(total_count, int):
+        total_count = len(items)
+
+    lines = [
+        "<b>🏅 دستاوردهای من</b>",
+        f"دستاوردهای بازشده: {_persian_digits(max(0, unlocked_count))} از {_persian_digits(max(0, total_count))}",
+    ]
+
+    newly = [
+        item for item in items
+        if isinstance(item, Mapping) and item.get("newly_unlocked") is True
+    ]
+    if newly:
+        lines.extend(["", "<b>✨ تازه به دست آمده</b>"])
+        for item in newly[:5]:
+            lines.append(
+                f"{item.get('icon', '🏅')} <b>{escape_html(item.get('title') or 'دستاورد', 100)}</b>"
+            )
+
+    earned = [
+        item for item in items
+        if isinstance(item, Mapping) and item.get("unlocked") is True and not item.get("newly_unlocked")
+    ]
+    if earned:
+        lines.extend(["", "<b>دستاوردهای قبلی</b>"])
+        for item in earned:
+            earned_at = item.get("earned_at")
+            date_text = ""
+            if earned_at is not None:
+                try:
+                    date_text = f" — {_persian_digits(timezone.localtime(earned_at).strftime('%Y-%m-%d'))}"
+                except (TypeError, ValueError):
+                    date_text = ""
+            lines.append(
+                f"{item.get('icon', '🏅')} <b>{escape_html(item.get('title') or 'دستاورد', 100)}</b>{date_text}"
+            )
+
+    next_items = [
+        item for item in items
+        if isinstance(item, Mapping) and item.get("unlocked") is not True
+    ]
+    next_items.sort(
+        key=lambda item: (
+            -(item.get("progress_percent", 0) if isinstance(item.get("progress_percent"), int) else 0),
+            item.get("target", 0) if isinstance(item.get("target"), int) else 0,
+            str(item.get("title", "")),
+        )
+    )
+    if next_items:
+        lines.extend(["", "<b>🎯 هدف‌های بعدی</b>"])
+        for item in next_items[:5]:
+            current = item.get("current", 0)
+            target = item.get("target", 0)
+            if isinstance(current, bool) or not isinstance(current, int):
+                current = 0
+            if isinstance(target, bool) or not isinstance(target, int):
+                target = 0
+            lines.append(
+                f"{item.get('icon', '▫️')} <b>{escape_html(item.get('title') or 'دستاورد', 100)}</b>\n"
+                f"{_persian_digits(max(0, current))} از {_persian_digits(max(0, target))} — "
+                f"{escape_html(item.get('description') or '', 180)}"
+            )
+
+    if not unlocked_count:
+        lines.extend([
+            "",
+            "هنوز دستاوردی باز نکرده‌ای. با تکمیل چالش‌ها، تمرین مرور و پیش‌برد مسیر یادگیری شروع کن.",
+        ])
+    lines.extend(["", "برای دیدن رتبه‌بندی داوطلبانهٔ کاربران، /leaderboard را بزن."])
+    return "\\n".join(lines)
+
+
+def format_leaderboard(report: Mapping[str, Any] | None) -> str:
+    """Render a leaderboard without exposing non-consenting users."""
+    if report is None:
+        return (
+            "<b>🏆 جدول امتیازها</b>\\n\\n"
+            "برای مشاهدهٔ جدول، ابتدا با /start پروفایلت را ایجاد کن."
+        )
+
+    period = "۳۰ روز اخیر" if report.get("period") == "30d" else "کل زمان"
+    entries = report.get("entries") if isinstance(report.get("entries"), list) else []
+    participant_count = report.get("participant_count", 0)
+    if isinstance(participant_count, bool) or not isinstance(participant_count, int):
+        participant_count = 0
+
+    lines = [
+        "<b>🏆 جدول امتیازها</b>",
+        f"بازه: {period} | هر چالش تکمیل‌شده: {_persian_digits(10)} امتیاز",
+        f"شرکت‌کنندگان: {_persian_digits(max(0, participant_count))}",
+        "",
+    ]
+    if entries:
+        for entry in entries[:10]:
+            if not isinstance(entry, Mapping):
+                continue
+            rank = entry.get("rank", 0)
+            points = entry.get("points", 0)
+            challenge_count = entry.get("completed_challenges", 0)
+            if isinstance(rank, bool) or not isinstance(rank, int):
+                rank = 0
+            if isinstance(points, bool) or not isinstance(points, int):
+                points = 0
+            if isinstance(challenge_count, bool) or not isinstance(challenge_count, int):
+                challenge_count = 0
+            username = entry.get("username")
+            display_name = f"@{username}" if isinstance(username, str) and username.strip() else "یادگیرنده"
+            lines.append(
+                f"{_persian_digits(rank)}. {escape_html(display_name, 80)} — "
+                f"<b>{_persian_digits(points)} امتیاز</b> "
+                f"({_persian_digits(challenge_count)} چالش)"
+            )
+    else:
+        lines.append("هنوز کسی برای حضور در جدول امتیازها اعلام آمادگی نکرده است.")
+
+    if report.get("is_opted_in") is True:
+        rank = report.get("my_rank")
+        points = report.get("my_points")
+        if isinstance(rank, int) and not isinstance(rank, bool):
+            lines.extend([
+                "",
+                f"رتبهٔ تو: {_persian_digits(rank)}",
+                f"امتیاز تو: {_persian_digits(points if isinstance(points, int) and not isinstance(points, bool) else 0)}",
+                "نام کاربری تلگرامت در جدول نمایش داده می‌شود. هر زمان بخواهی می‌توانی از جدول خارج شوی.",
+            ])
+        else:
+            lines.extend(["", "عضویت تو فعال است و رتبه‌ات با ثبت اولین چالش تکمیل‌شده نمایش داده می‌شود."])
+    else:
+        lines.extend([
+            "",
+            "حساب تو فعلاً در جدول نمایش داده نمی‌شود. فقط با انتخاب دکمهٔ عضویت، نام کاربری‌ات در جدول عمومی این بات نشان داده خواهد شد.",
+        ])
+
+    lines.extend([
+        "",
+        "امتیازها فقط از چالش‌های روزانهٔ تکمیل‌شده محاسبه می‌شوند؛ هر کاربر برای هر روز حداکثر یک چالش ثبت‌شده دارد.",
+    ])
+    return "\\n".join(lines)
