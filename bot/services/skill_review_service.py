@@ -267,6 +267,8 @@ def answer_skill_review_sync(
             "review_interval_days", "review_repetitions", "review_ease_factor",
             "last_reviewed_at", "next_review_at", "last_review_question_id", "updated_at",
         ))
+        from bot.services.learning_gamification_service import record_learning_event_sync
+        record_learning_event_sync(run.user_id, "skill_review_answered", f"{run.pk}:{position}")
         if completed:
             return {"status": "completed", "summary": summary}
 

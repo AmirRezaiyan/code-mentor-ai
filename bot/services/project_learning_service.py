@@ -259,6 +259,11 @@ def complete_project_milestone_sync(
         project.completed_at = completed_at
         project.save(update_fields=("status", "completed_at", "updated_at"))
 
+    from bot.services.learning_gamification_service import record_learning_event_sync
+    record_learning_event_sync(project.user_id, "project_milestone_completed", str(milestone.pk))
+    if project.status == "completed":
+        record_learning_event_sync(project.user_id, "project_completed", str(project.pk))
+
     return {
         "status": "completed",
         "project": project,

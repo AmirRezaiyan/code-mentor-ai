@@ -76,6 +76,8 @@ def complete_node(user_id: int, roadmap_id: int, node_id: int) -> RoadmapNode:
             defaults={"source": "roadmap_completed"},
         )
     _recompute_availability(roadmap)
+    from bot.services.learning_gamification_service import record_learning_event_sync
+    record_learning_event_sync(user_id, "roadmap_node_completed", str(node.pk))
     return node
 
 
@@ -104,6 +106,8 @@ def complete_node_from_challenge(node_id: int, user_id: int) -> bool:
             defaults={"source": "roadmap_completed"},
         )
     _recompute_availability(node.roadmap)
+    from bot.services.learning_gamification_service import record_learning_event_sync
+    record_learning_event_sync(user_id, "roadmap_node_completed", str(node.pk))
     return True
 
 

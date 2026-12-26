@@ -342,6 +342,8 @@ def answer_skill_assessment_sync(
             source="assessment",
             assessment_run_id=run.pk,
         )
+        from bot.services.learning_gamification_service import record_learning_event_sync
+        record_learning_event_sync(run.user_id, "skill_assessment_completed", str(run.pk))
         return {"status": "completed", "summary": summary}
 
 

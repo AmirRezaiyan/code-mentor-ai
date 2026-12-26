@@ -179,6 +179,8 @@ async def review_standalone_code(user_id: int, telegram_id: int, code_text: str,
     @sync_to_async
     def _save():
         user = BotUser.objects.get(pk=user_id, telegram_id=telegram_id)
-        StandaloneCodeReview.objects.create(user=user, language=language[:100], code_digest=digest, score=report["score"], source=source, result=report)
+        review = StandaloneCodeReview.objects.create(user=user, language=language[:100], code_digest=digest, score=report["score"], source=source, result=report)
+        from bot.services.learning_gamification_service import record_learning_event_sync
+        record_learning_event_sync(user.pk, "standalone_code_review", str(review.pk))
     await _save()
     return report
