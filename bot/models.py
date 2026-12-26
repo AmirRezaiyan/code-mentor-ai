@@ -27,6 +27,7 @@ class BotUser(models.Model):
     adaptive_difficulty_updated_at = models.DateTimeField(null=True, blank=True)
 
     debug_mode = models.BooleanField(default=False)
+    leaderboard_opt_in = models.BooleanField(default=False)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -571,3 +572,32 @@ class ProjectMilestone(models.Model):
     def __str__(self):
         return f"{self.title} ({self.status})"
 
+class UserAchievement(models.Model):
+    """A permanent, user-owned record of one unlocked curated achievement."""
+
+    user = models.ForeignKey(
+        BotUser,
+        on_delete=models.CASCADE,
+        related_name="achievements",
+    )
+    achievement_key = models.CharField(max_length=80)
+    progress_snapshot = models.JSONField(default=dict, blank=True)
+    earned_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-earned_at", "-id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "achievement_key"),
+                name="unique_user_achievement_key",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=("user", "-earned_at"),
+                name="bot_userach_user_earned",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.achievement_key} (user={self.user_id})"
