@@ -11,6 +11,8 @@ DAILY_CHALLENGE_BUTTON = "🔥 چالش روز"
 SUBMIT_SOLUTION_BUTTON = "📨 ارسال راه‌حل"
 PROGRESS_BUTTON = "📈 پیشرفت من"
 ANALYTICS_BUTTON = "📊 تحلیل یادگیری"
+ACHIEVEMENTS_BUTTON = "🏅 دستاوردهای من"
+LEADERBOARD_BUTTON = "🏆 جدول امتیازها"
 PROFILE_BUTTON = "👤 پروفایل من"
 ADVICE_BUTTON = "🧠 راهنمای برنامه‌نویسی"
 GITHUB_BUTTON = "🔎 توضیح مخزن"
@@ -31,6 +33,8 @@ MENU_BUTTONS = frozenset({
     SUBMIT_SOLUTION_BUTTON,
     PROGRESS_BUTTON,
     ANALYTICS_BUTTON,
+    ACHIEVEMENTS_BUTTON,
+    LEADERBOARD_BUTTON,
     PROFILE_BUTTON,
     ADVICE_BUTTON,
     GITHUB_BUTTON,
@@ -51,6 +55,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(text=DAILY_CHALLENGE_BUTTON), KeyboardButton(text=SUBMIT_SOLUTION_BUTTON)],
             [KeyboardButton(text=PROGRESS_BUTTON), KeyboardButton(text=PROFILE_BUTTON)],
             [KeyboardButton(text=ANALYTICS_BUTTON)],
+            [KeyboardButton(text=ACHIEVEMENTS_BUTTON), KeyboardButton(text=LEADERBOARD_BUTTON)],
             [KeyboardButton(text=ROADMAP_BUTTON)],
             [KeyboardButton(text=SKILLS_BUTTON)],
             [KeyboardButton(text=ASSESSMENT_BUTTON), KeyboardButton(text=REVIEW_SKILLS_BUTTON)],
@@ -443,3 +448,33 @@ def project_history_keyboard(
         rows.append(navigation)
     rows.append([InlineKeyboardButton(text="‹ فهرست پروژه‌های جدید", callback_data="pbl:catalog")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def leaderboard_keyboard(*, period: str = "all", opted_in: bool = False) -> InlineKeyboardMarkup:
+    if period not in {"all", "30d"}:
+        period = "all"
+    all_label = "✓ همهٔ زمان" if period == "all" else "همهٔ زمان"
+    recent_label = "✓ ۳۰ روز اخیر" if period == "30d" else "۳۰ روز اخیر"
+    visibility_action = "leave" if opted_in else "join"
+    visibility_label = "از جدول خارج شو" if opted_in else "به‌صورت داوطلبانه عضو شو"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=all_label,
+                    callback_data="leaderboard:period:all",
+                ),
+                InlineKeyboardButton(
+                    text=recent_label,
+                    callback_data="leaderboard:period:30d",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=visibility_label,
+                    callback_data=f"leaderboard:{visibility_action}:{period}",
+                )
+            ],
+            [InlineKeyboardButton(text="🏠 منوی اصلی", callback_data="nav:menu")],
+        ]
+    )
