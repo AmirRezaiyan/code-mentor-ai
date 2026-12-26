@@ -63,6 +63,8 @@ class AchievementMessageTests(unittest.TestCase):
         })
         self.assertIn("هنوز دستاوردی باز نکرده‌ای", rendered)
         self.assertIn("۰ از ۱۵", rendered)
+        self.assertIn("\n", rendered)
+        self.assertNotIn(r"\n", rendered)
         self.assertLess(len(rendered), MAX_MESSAGE_LENGTH)
 
     def test_missing_user_receives_onboarding_instruction(self):
@@ -114,6 +116,8 @@ class LeaderboardMessageTests(unittest.TestCase):
             "is_opted_in": False,
         })
         self.assertIn("هنوز کسی", rendered)
+        self.assertIn("\n", rendered)
+        self.assertNotIn(r"\n", rendered)
         self.assertNotIn("telegram_id", rendered)
         self.assertLess(len(rendered), MAX_MESSAGE_LENGTH)
 
