@@ -76,7 +76,8 @@ class AchievementHandlerTests(unittest.IsolatedAsyncioTestCase):
         user = await sync_to_async(BotUser.objects.get)(telegram_id=self.telegram_id)
         self.assertTrue(user.leaderboard_opt_in)
         self.assertEqual(len(message.edits), 1)
-        self.assertIn("عضویت تو فعال است", message.edits[0][0])
+        self.assertIn("رتبهٔ تو: ۱", message.edits[0][0])
+        self.assertIn("نام کاربری تلگرامت در جدول نمایش داده می‌شود", message.edits[0][0])
         self.assertEqual(len(query.answers), 1)
 
     async def test_leave_callback_hides_user_immediately(self):
