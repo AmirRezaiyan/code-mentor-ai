@@ -152,7 +152,6 @@ def _learning_metrics(user: BotUser, *, today=None) -> dict:
     correct_review_answers = 0
     review_runs = SkillReviewRun.objects.filter(
         user_id=user.pk,
-        status="completed",
     ).values_list("answers", flat=True)
     for answers in review_runs.iterator():
         if not isinstance(answers, dict):

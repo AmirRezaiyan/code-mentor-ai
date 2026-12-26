@@ -121,6 +121,21 @@ class AchievementsServiceTests(TestCase):
                 for index in range(11)
             },
         )
+        # Correct answers are persisted immediately, even before a review queue
+        # is completed or if the learner later cancels it.
+        SkillReviewRun.objects.create(
+            user=self.user,
+            status="active",
+            review_plan=[],
+            answers={
+                "0": {
+                    "skill_key": "testing",
+                    "question_id": "in_progress-question",
+                    "answer": "a",
+                    "correct": True,
+                }
+            },
+        )
 
         report = synchronize_achievements_sync(self.user.telegram_id)
         keys = {item["key"] for item in report["items"] if item["unlocked"]}
@@ -132,7 +147,7 @@ class AchievementsServiceTests(TestCase):
         self.assertEqual(report["metrics"]["assessed_skills"], 3)
         self.assertEqual(report["metrics"]["completed_roadmap_nodes"], 3)
         self.assertEqual(report["metrics"]["completed_projects"], 1)
-        self.assertEqual(report["metrics"]["correct_review_answers"], 10)
+        self.assertEqual(report["metrics"]["correct_review_answers"], 11)
         self.assertTrue({
             "first_challenge",
             "challenges_10",
