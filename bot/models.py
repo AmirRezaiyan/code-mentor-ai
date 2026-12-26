@@ -25,6 +25,7 @@ class BotUser(models.Model):
     goal = models.CharField(max_length=300, null=True, blank=True)
     adaptive_difficulty = models.CharField(max_length=10, choices=DIFFICULTY_CHOICES, default="medium")
     adaptive_difficulty_updated_at = models.DateTimeField(null=True, blank=True)
+    leaderboard_public = models.BooleanField(default=False, db_index=True)
 
     debug_mode = models.BooleanField(default=False)
 
@@ -571,3 +572,51 @@ class ProjectMilestone(models.Model):
     def __str__(self):
         return f"{self.title} ({self.status})"
 
+
+
+class LearningPointEvent(models.Model):
+    """Immutable, idempotent source event used to calculate learner points."""
+
+    user = models.ForeignKey(BotUser, on_delete=models.CASCADE, related_name="learning_point_events")
+    event_type = models.CharField(max_length=40)
+    source_key = models.CharField(max_length=120)
+    points = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "event_type", "source_key"),
+                name="unique_user_learning_point_event",
+            ),
+            models.CheckConstraint(
+                condition=Q(points__gt=0),
+                name="learning_point_event_positive",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("user", "-created_at"), name="bot_point_user_date"),
+            models.Index(fields=("-created_at", "event_type"), name="bot_point_date_type"),
+        ]
+
+
+class UserAchievement(models.Model):
+    """A permanently unlocked, code-defined achievement for one learner."""
+
+    user = models.ForeignKey(BotUser, on_delete=models.CASCADE, related_name="achievements")
+    achievement_key = models.CharField(max_length=64)
+    progress_snapshot = models.JSONField(default=dict, blank=True)
+    unlocked_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ("-unlocked_at", "achievement_key")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "achievement_key"),
+                name="unique_user_achievement",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=("user", "-unlocked_at"), name="bot_achievement_user_date"),
+        ]
