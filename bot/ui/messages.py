@@ -798,7 +798,7 @@ def format_achievements_report(report: Mapping[str, Any] | None) -> str:
     """Render the learner's unlocked awards and next milestones safely."""
     if report is None:
         return (
-            "<b>🏅 دستاوردهای من</b>\\n\\n"
+            "<b>🏅 دستاوردهای من</b>\n\n"
             "برای دیدن دستاوردها، ابتدا با /start پروفایلت را ایجاد کن."
         )
 
@@ -876,14 +876,14 @@ def format_achievements_report(report: Mapping[str, Any] | None) -> str:
             "هنوز دستاوردی باز نکرده‌ای. با تکمیل چالش‌ها، تمرین مرور و پیش‌برد مسیر یادگیری شروع کن.",
         ])
     lines.extend(["", "برای دیدن رتبه‌بندی داوطلبانهٔ کاربران، /leaderboard را بزن."])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def format_leaderboard(report: Mapping[str, Any] | None) -> str:
     """Render a leaderboard without exposing non-consenting users."""
     if report is None:
         return (
-            "<b>🏆 جدول امتیازها</b>\\n\\n"
+            "<b>🏆 جدول امتیازها</b>\n\n"
             "برای مشاهدهٔ جدول، ابتدا با /start پروفایلت را ایجاد کن."
         )
 
@@ -944,4 +944,4 @@ def format_leaderboard(report: Mapping[str, Any] | None) -> str:
         "",
         "امتیازها فقط از چالش‌های روزانهٔ تکمیل‌شده محاسبه می‌شوند؛ هر کاربر برای هر روز حداکثر یک چالش ثبت‌شده دارد.",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
