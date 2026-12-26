@@ -11,6 +11,8 @@ DAILY_CHALLENGE_BUTTON = "🔥 چالش روز"
 SUBMIT_SOLUTION_BUTTON = "📨 ارسال راه‌حل"
 PROGRESS_BUTTON = "📈 پیشرفت من"
 ANALYTICS_BUTTON = "📊 تحلیل یادگیری"
+ACHIEVEMENTS_BUTTON = "🏅 دستاوردهای من"
+LEADERBOARD_BUTTON = "🏆 جدول رتبه‌بندی"
 PROFILE_BUTTON = "👤 پروفایل من"
 ADVICE_BUTTON = "🧠 راهنمای برنامه‌نویسی"
 GITHUB_BUTTON = "🔎 توضیح مخزن"
@@ -31,6 +33,8 @@ MENU_BUTTONS = frozenset({
     SUBMIT_SOLUTION_BUTTON,
     PROGRESS_BUTTON,
     ANALYTICS_BUTTON,
+    ACHIEVEMENTS_BUTTON,
+    LEADERBOARD_BUTTON,
     PROFILE_BUTTON,
     ADVICE_BUTTON,
     GITHUB_BUTTON,
@@ -51,6 +55,7 @@ def main_menu_keyboard() -> ReplyKeyboardMarkup:
             [KeyboardButton(text=DAILY_CHALLENGE_BUTTON), KeyboardButton(text=SUBMIT_SOLUTION_BUTTON)],
             [KeyboardButton(text=PROGRESS_BUTTON), KeyboardButton(text=PROFILE_BUTTON)],
             [KeyboardButton(text=ANALYTICS_BUTTON)],
+            [KeyboardButton(text=ACHIEVEMENTS_BUTTON), KeyboardButton(text=LEADERBOARD_BUTTON)],
             [KeyboardButton(text=ROADMAP_BUTTON)],
             [KeyboardButton(text=SKILLS_BUTTON)],
             [KeyboardButton(text=ASSESSMENT_BUTTON), KeyboardButton(text=REVIEW_SKILLS_BUTTON)],
@@ -443,3 +448,30 @@ def project_history_keyboard(
         rows.append(navigation)
     rows.append([InlineKeyboardButton(text="‹ فهرست پروژه‌های جدید", callback_data="pbl:catalog")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def gamification_leaderboard_keyboard(period: str, is_public: bool) -> InlineKeyboardMarkup:
+    current = period if period in {"monthly", "all_time"} else "monthly"
+    monthly_label = "✓ این ماه" if current == "monthly" else "این ماه"
+    all_time_label = "✓ همهٔ زمان‌ها" if current == "all_time" else "همهٔ زمان‌ها"
+    visibility_label = (
+        "🔒 غیرفعال‌کردن نمایش نام من"
+        if is_public
+        else "👁 اجازهٔ نمایش نام من در جدول"
+    )
+    visibility_action = "off" if is_public else "on"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=monthly_label, callback_data="gamify:period:monthly"),
+                InlineKeyboardButton(text=all_time_label, callback_data="gamify:period:all_time"),
+            ],
+            [
+                InlineKeyboardButton(
+                    text=visibility_label,
+                    callback_data=f"gamify:visibility:{visibility_action}:{current}",
+                )
+            ],
+            [InlineKeyboardButton(text="🏠 منوی اصلی", callback_data="nav:menu")],
+        ]
+    )

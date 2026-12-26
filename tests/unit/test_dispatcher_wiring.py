@@ -15,6 +15,8 @@ class DispatcherWiringTests(unittest.TestCase):
         self.assertIn(app.skill_assessment_router, app.dp.sub_routers)
         self.assertIn(app.skill_review_router, app.dp.sub_routers)
         self.assertIn(app.project_learning_router, app.dp.sub_routers)
+        self.assertIn(app.learning_analytics_router, app.dp.sub_routers)
+        self.assertIn(app.learning_gamification_router, app.dp.sub_routers)
         self.assertLess(
             app.dp.sub_routers.index(app.github_router),
             app.dp.sub_routers.index(app.menu_router),

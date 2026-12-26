@@ -8,6 +8,8 @@ async def set_bot_commands(bot: Bot):
         BotCommand(command="challenge_done", description="ثبت انجام چالش امروز"),
         BotCommand(command="my_attempts", description="مشاهده تلاش‌ها و روزهای پیاپی تمرین"),
         BotCommand(command="analytics", description="گزارش تحلیلی روند یادگیری"),
+        BotCommand(command="achievements", description="مشاهدهٔ نشان‌ها و امتیازهای یادگیری"),
+        BotCommand(command="leaderboard", description="جدول رتبه‌بندی کاربران داوطلب"),
         BotCommand(command="roadmap", description="مشاهده و مدیریت مسیر یادگیری"),
         BotCommand(command="skills", description="مشاهده مهارت‌ها و نقاط نیازمند تمرین"),
         BotCommand(command="review", description="بررسی مستقل کد ارسالی"),

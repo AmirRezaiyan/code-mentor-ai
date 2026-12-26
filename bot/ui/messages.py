@@ -792,3 +792,116 @@ def format_learning_analytics(report: Mapping[str, Any] | None) -> str:
         lines.extend(["", "<b>پیشنهاد بعدی</b>", *insights[:2]])
 
     return "\n".join(lines)
+
+
+def format_achievement_overview(report: Mapping[str, Any] | None) -> str:
+    if report is None:
+        return "<b>🏅 دستاوردهای من</b>\n\nبرای شروع، ابتدا /start را بزن و پروفایلت را تکمیل کن."
+    points = report.get("points", 0)
+    unlocked_count = report.get("unlocked_count", 0)
+    total_count = report.get("total_count", 0)
+    if isinstance(points, bool) or not isinstance(points, int):
+        points = 0
+    if isinstance(unlocked_count, bool) or not isinstance(unlocked_count, int):
+        unlocked_count = 0
+    if isinstance(total_count, bool) or not isinstance(total_count, int):
+        total_count = 0
+
+    achievements = report.get("achievements")
+    if not isinstance(achievements, list):
+        achievements = []
+    unlocked = [item for item in achievements if isinstance(item, Mapping) and item.get("unlocked") is True]
+    locked = [item for item in achievements if isinstance(item, Mapping) and item.get("unlocked") is not True]
+
+    lines = [
+        "<b>🏅 دستاوردهای من</b>",
+        f"امتیاز کل: <b>{_persian_digits(points)}</b>",
+        f"نشان‌های کسب‌شده: {_persian_digits(unlocked_count)} از {_persian_digits(total_count)}",
+        "",
+    ]
+    if unlocked:
+        lines.append("<b>نشان‌هایی که به دست آورده‌ای</b>")
+        for item in unlocked:
+            icon = escape_html(item.get("icon") or "🏅", 8)
+            title = escape_html(item.get("title") or "دستاورد", 100)
+            description = escape_html(item.get("description") or "", 180)
+            unlocked_at = item.get("unlocked_at")
+            date_text = ""
+            if unlocked_at is not None:
+                try:
+                    date_text = f" — {_persian_digits(timezone.localtime(unlocked_at).strftime('%Y-%m-%d'))}"
+                except (TypeError, ValueError):
+                    date_text = ""
+            lines.append(f"{icon} <b>{title}</b>{date_text}")
+            if description:
+                lines.append(f"   {description}")
+    else:
+        lines.append("هنوز نشانی نگرفته‌ای؛ اولین چالش را تکمیل کن تا شروع شود.")
+
+    if locked:
+        lines.extend(["", "<b>هدف‌های بعدی</b>"])
+        for item in locked:
+            icon = escape_html(item.get("icon") or "🔒", 8)
+            title = escape_html(item.get("title") or "دستاورد", 100)
+            description = escape_html(item.get("description") or "", 180)
+            progress = item.get("progress", 0)
+            threshold = item.get("threshold", 1)
+            if isinstance(progress, bool) or not isinstance(progress, int):
+                progress = 0
+            if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 1:
+                threshold = 1
+            lines.append(
+                f"{icon} <b>{title}</b> — {_persian_digits(min(progress, threshold))}/{_persian_digits(threshold)}"
+            )
+            if description:
+                lines.append(f"   {description}")
+    lines.extend(["", "امتیازها فقط برای فعالیت‌های ثبت‌شده در بات محاسبه می‌شوند؛ تکرار یک رویداد امتیاز دوباره ایجاد نمی‌کند."])
+    return "\n".join(lines)
+
+
+def format_learning_leaderboard(report: Mapping[str, Any] | None) -> str:
+    if report is None:
+        return "<b>🏆 جدول رتبه‌بندی</b>\n\nبرای شروع، ابتدا /start را بزن و پروفایلت را تکمیل کن."
+    period = escape_html(report.get("period_label") or "این ماه", 40)
+    entries = report.get("entries")
+    if not isinstance(entries, list):
+        entries = []
+    my_points = report.get("my_points", 0)
+    my_rank = report.get("my_rank")
+    if isinstance(my_points, bool) or not isinstance(my_points, int):
+        my_points = 0
+
+    lines = [
+        f"<b>🏆 جدول رتبه‌بندی — {period}</b>",
+        "<i>فقط افرادی نمایش داده می‌شوند که اجازهٔ حضور عمومی داده‌اند.</i>",
+        "",
+    ]
+    if entries:
+        for item in entries[:20]:
+            if not isinstance(item, Mapping):
+                continue
+            rank = item.get("rank", 0)
+            points = item.get("points", 0)
+            if isinstance(rank, bool) or not isinstance(rank, int):
+                rank = 0
+            if isinstance(points, bool) or not isinstance(points, int):
+                points = 0
+            name = escape_html(item.get("name") or "یادگیرندهٔ ناشناس", 80)
+            marker = " ← تو" if item.get("is_self") is True else ""
+            lines.append(
+                f"<b>{_persian_digits(rank)}.</b> {name} — {_persian_digits(points)} امتیاز{marker}"
+            )
+    else:
+        lines.append("هنوز کسی برای نمایش عمومی در این بازه ثبت‌نام نکرده است.")
+
+    lines.extend(["", f"امتیاز تو در این بازه: <b>{_persian_digits(my_points)}</b>"])
+    if report.get("leaderboard_public") is True:
+        if isinstance(my_rank, int) and not isinstance(my_rank, bool):
+            lines.append(f"رتبهٔ فعلی تو: {_persian_digits(my_rank)}")
+        else:
+            lines.append("برای ورود به رتبه‌بندی، ابتدا امتیاز فعالیتی در این بازه ثبت کن.")
+        lines.append("نام کاربری‌ات در جدول نمایش داده می‌شود؛ هر زمان بخواهی می‌توانی نمایش را خاموش کنی.")
+    else:
+        lines.append("نام تو فعلاً در جدول نمایش داده نمی‌شود. برای حضور عمومی، خودت دکمهٔ فعال‌سازی را بزن.")
+    lines.append("امتیازها بر اساس فعالیت‌های معتبر ذخیره‌شده‌اند؛ داده‌های خصوصی پروفایل و شناسهٔ تلگرام نمایش داده نمی‌شوند.")
+    return "\n".join(lines)

@@ -18,6 +18,7 @@ from bot.handlers.profile import router as profile_router
 from bot.handlers.roadmap import router as roadmap_router
 from bot.handlers.skill_progress import router as skill_progress_router
 from bot.handlers.learning_analytics import router as learning_analytics_router
+from bot.handlers.learning_gamification import router as learning_gamification_router
 from bot.handlers.skill_assessment import router as skill_assessment_router
 from bot.handlers.skill_review import router as skill_review_router
 from bot.handlers.project_learning import router as project_learning_router
@@ -40,6 +41,7 @@ dp.include_router(profile_router)
 dp.include_router(roadmap_router)
 dp.include_router(skill_progress_router)
 dp.include_router(learning_analytics_router)
+dp.include_router(learning_gamification_router)
 dp.include_router(skill_assessment_router)
 dp.include_router(skill_review_router)
 dp.include_router(project_learning_router)

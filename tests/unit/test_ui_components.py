@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from bot.ui.keyboards import (
     challenge_keyboard,
     ANALYTICS_BUTTON,
+    ACHIEVEMENTS_BUTTON,
+    LEADERBOARD_BUTTON,
     experience_keyboard,
     goal_clarification_keyboard,
     goal_retry_keyboard,
@@ -35,11 +37,13 @@ class UIComponentTests(unittest.TestCase):
         markup = main_menu_keyboard()
         labels = [button.text for row in markup.keyboard for button in row]
 
-        self.assertEqual(len(labels), 15)
+        self.assertEqual(len(labels), 17)
         self.assertIn("🔥 چالش روز", labels)
         self.assertIn("📨 ارسال راه‌حل", labels)
         self.assertIn("❔ راهنما", labels)
         self.assertIn(ANALYTICS_BUTTON, labels)
+        self.assertIn(ACHIEVEMENTS_BUTTON, labels)
+        self.assertIn(LEADERBOARD_BUTTON, labels)
         self.assertIn("🧭 مسیر یادگیری", labels)
         self.assertIn("📊 مهارت‌ها و نقاط ضعف", labels)
         self.assertIn("🧪 بررسی کد", labels)
