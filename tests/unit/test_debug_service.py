@@ -35,6 +35,14 @@ class DebugServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(malicious, prompt)
         self.assertEqual(provider.await_args.kwargs["telegram_id"], 42)
 
+    async def test_markdown_fence_language_is_removed_from_extracted_code(self):
+        code, instruction = debug_service._split_code_and_instruction(
+            "Please inspect this snippet.\\n\\n```python\\nprint(42)\\n```"
+        )
+
+        self.assertEqual(code, "print(42)")
+        self.assertEqual(instruction, "Please inspect this snippet.")
+
     async def test_debug_provider_errors_return_a_safe_message(self):
         with patch.object(
             debug_service,

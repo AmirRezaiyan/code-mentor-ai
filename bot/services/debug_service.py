@@ -5,6 +5,16 @@ from bot.services.gemini_client import call_gemini
 
 logger = logging.getLogger(__name__)
 
+_FENCE_LANGUAGE_TAGS = frozenset({
+    "python", "py", "python3", "javascript", "js", "typescript", "ts",
+    "java", "c", "cpp", "c++", "csharp", "c#", "go", "rust", "ruby",
+    "php", "html", "css", "sql", "bash", "sh", "json", "yaml", "yml",
+    "xml", "kotlin", "swift", "markdown", "md", "text", "plaintext",
+    "django", "powershell", "ps1", "shell", "toml", "ini", "r", "perl",
+    "lua", "dart", "scala", "objective-c", "objectivec", "haskell",
+    "elixir", "erlang", "vue", "jsx", "tsx", "diff",
+})
+
 
 def _split_code_and_instruction(text: str) -> tuple[str, str]:
     """Return (code_block, user_instruction).
@@ -26,7 +36,12 @@ def _split_code_and_instruction(text: str) -> tuple[str, str]:
             else:
                 instr_parts.append(part)
         instr = "\n".join(instr_parts).strip()
-        return (code.strip() if code else text.strip(), instr)
+        if code:
+            code = code.strip()
+            first_line, separator, remaining = code.partition("\n")
+            if separator and first_line.strip().casefold() in _FENCE_LANGUAGE_TAGS:
+                code = remaining.strip()
+        return (code or text.strip(), instr)
 
     lines = text.splitlines()
     code_idx = []
