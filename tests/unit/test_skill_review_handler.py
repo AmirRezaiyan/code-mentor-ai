@@ -1,7 +1,7 @@
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID, uuid4
 
 from asgiref.sync import sync_to_async
@@ -74,7 +74,7 @@ class SkillReviewHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_releases_submission_state_before_starting_review(self):
         state = FakeState()
         message = FakeMessage(self.user.telegram_id)
-        with unittest.mock.patch.object(
+        with patch.object(
             skill_review,
             "clear_active_submission_state",
             new=AsyncMock(return_value=True),
@@ -88,12 +88,12 @@ class SkillReviewHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_submission_cleanup_prevents_review_start(self):
         state = FakeState()
         message = FakeMessage(self.user.telegram_id)
-        start = unittest.mock.patch.object(
+        start = patch.object(
             skill_review,
             "start_skill_review_sync",
-            new=unittest.mock.Mock(),
+            new=Mock(),
         )
-        with unittest.mock.patch.object(
+        with patch.object(
             skill_review,
             "clear_active_submission_state",
             new=AsyncMock(return_value=False),

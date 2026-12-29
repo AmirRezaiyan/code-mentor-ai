@@ -37,7 +37,7 @@ class DebugServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_markdown_fence_language_is_removed_from_extracted_code(self):
         code, instruction = debug_service._split_code_and_instruction(
-            "Please inspect this snippet.\\n\\n```python\\nprint(42)\\n```"
+            "Please inspect this snippet.\n\n```python\nprint(42)\n```"
         )
 
         self.assertEqual(code, "print(42)")
