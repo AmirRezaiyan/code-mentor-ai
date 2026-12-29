@@ -439,6 +439,26 @@ class SubmissionHandlerTests(unittest.IsolatedAsyncioTestCase):
         reviewer_mock.assert_awaited_once()
         self.assertTrue(self.state.cleared)
 
+    async def test_rejected_result_is_not_reported_as_code_failure_when_recording_fails(self):
+        message = FakeMessage(text="print('partial')")
+        database_mocks = self._start_database_mocks()
+        self.failed_submission_recorder_mock.side_effect = RuntimeError("database unavailable")
+        verifier = patch.object(
+            submission,
+            "verify_submission",
+            AsyncMock(return_value={"ok": False, "score": 0.1, "reason": "incomplete"}),
+        )
+        verifier.start()
+        self.addCleanup(verifier.stop)
+        release_mock = database_mocks[-2]
+
+        await submission.handle_submission(message, self.state)
+
+        release_mock.assert_called_once()
+        self.assertFalse(self.state.cleared)
+        self.assertTrue(any("ثبت نتیجه در سابقه کامل نشد" in answer for answer in message.answers))
+        self.assertFalse(any("کد ارسالی به نظر مرتبط یا کامل نیست" in answer for answer in message.answers))
+
     async def test_database_recording_failure_releases_claim_and_clears_state(self):
         message = FakeMessage(text="print('solution')")
         database_mocks = self._start_database_mocks()

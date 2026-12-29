@@ -288,6 +288,12 @@ async def handle_submission(message: Message, state: FSMContext):
         if failure_result.get("error") == "duplicate_event":
             await update_progress("این پیام قبلاً بررسی شده است. برای ارسال دوباره، کد را در یک پیام تازه بفرست.")
             return
+        if not isinstance(failure_result, dict) or failure_result.get("recorded") is not True:
+            await update_progress(
+                "⚠️ ارزیابی انجام شد، اما ثبت نتیجه در سابقه کامل نشد؛ بنابراین این تلاش به‌عنوان پاسخ ناموفق ثبت نشده است. "
+                "کدت را در یک پیام تازه دوباره بفرست یا /cancel را اجرا کن."
+            )
+            return
 
         failure_message = (
             f"کد ارسالی به نظر مرتبط یا کامل نیست.\n"
