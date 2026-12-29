@@ -24,6 +24,16 @@ class FakeMessage:
         self.answers.append((text, kwargs))
 
 
+class FakeState:
+    def __init__(self):
+        self.current = "ChallengeSubmission:awaiting_submission"
+        self.cleared = False
+
+    async def clear(self):
+        self.current = None
+        self.cleared = True
+
+
 class FakeCallback:
     def __init__(self, user_id, message, data):
         self.from_user = SimpleNamespace(id=user_id)
@@ -60,6 +70,39 @@ class SkillReviewHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("مرور فاصله‌دار ۱ از ۱", message.answers[0][0])
         self.assertEqual(message.answers[0][1]["parse_mode"], "HTML")
         self.assertIsNotNone(message.answers[0][1]["reply_markup"])
+
+    async def test_start_releases_submission_state_before_starting_review(self):
+        state = FakeState()
+        message = FakeMessage(self.user.telegram_id)
+        with unittest.mock.patch.object(
+            skill_review,
+            "clear_active_submission_state",
+            new=AsyncMock(return_value=True),
+        ) as cleanup:
+            await skill_review.start_skill_review(message, state)
+
+        cleanup.assert_awaited_once_with(state, self.user.telegram_id)
+        self.assertTrue(state.cleared)
+        self.assertIn("مرور فاصله‌دار", message.answers[0][0])
+
+    async def test_failed_submission_cleanup_prevents_review_start(self):
+        state = FakeState()
+        message = FakeMessage(self.user.telegram_id)
+        start = unittest.mock.patch.object(
+            skill_review,
+            "start_skill_review_sync",
+            new=unittest.mock.Mock(),
+        )
+        with unittest.mock.patch.object(
+            skill_review,
+            "clear_active_submission_state",
+            new=AsyncMock(return_value=False),
+        ), start as start_sync:
+            await skill_review.start_skill_review(message, state)
+
+        start_sync.assert_not_called()
+        self.assertFalse(state.cleared)
+        self.assertIn("ارسال قبلی هنوز در حال پردازش است", message.answers[0][0])
 
     async def test_no_due_message_does_not_start_a_session(self):
         await sync_to_async(UserSkillProgress.objects.filter(user=self.user).update)(

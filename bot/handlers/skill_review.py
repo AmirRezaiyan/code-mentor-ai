@@ -5,9 +5,11 @@ from django.utils import timezone
 
 from aiogram import F, Router
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from asgiref.sync import sync_to_async
 
+from bot.utils.submission_state import clear_active_submission_state
 from bot.services.skill_review_service import (
     answer_skill_review_sync,
     cancel_skill_review_sync,
@@ -29,12 +31,21 @@ async def _remove_review_keyboard(message: Message) -> None:
 
 @router.message(Command("review_skills"))
 @router.message(F.text == REVIEW_SKILLS_BUTTON)
-async def start_skill_review(message: Message):
+async def start_skill_review(message: Message, state: FSMContext | None = None):
     telegram_id = getattr(getattr(message, "from_user", None), "id", None)
     if telegram_id is None:
         await message.answer("به اطلاعات حساب تلگرامت دسترسی ندارم. دوباره تلاش کن.")
         return
     try:
+        if state is not None:
+            cleanup = await clear_active_submission_state(state, telegram_id)
+            if cleanup is False:
+                await message.answer(
+                    "یک ارسال قبلی هنوز در حال پردازش است؛ مرور مهارت‌ها شروع نشد. کمی بعد دوباره تلاش کن.",
+                    reply_markup=main_menu_keyboard(),
+                )
+                return
+            await state.clear()
         session = await sync_to_async(start_skill_review_sync)(telegram_id)
     except Exception:
         logger.exception("Could not start spaced-repetition review for telegram_id=%s", telegram_id)
